@@ -123,23 +123,28 @@ void main() {
   gl_Position = uVP * w;
 }`;
   const FS = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 varying vec3 vW; varying vec3 vN; varying vec3 vC; varying float vE;
 uniform vec3 uTint; uniform float uEm; uniform float uAlpha; uniform float uRim;
 uniform vec3 uCam; uniform vec3 uAmbient; uniform vec3 uFog; uniform float uFogNear; uniform float uFogFar;
-uniform vec3 uSpotPos; uniform vec3 uSpotDir; uniform float uSpotRange; uniform float uSpotOn;
+uniform vec3 uSpotPos; uniform vec3 uSpotDir; uniform float uSpotRange; uniform float uSpotOn; uniform vec3 uBeam;
 uniform vec4 uLights[8]; uniform vec3 uLightCol[8]; uniform int uLightN;
 void main() {
   vec3 n = normalize(vN);
   vec3 base = vC * uTint;
   vec3 light = uAmbient;
-  // projecteur du sous-marin
+  // projecteurs : faisceau large et puissant (façon Subnautica)
   vec3 L = uSpotPos - vW;
   float d = length(L);
   vec3 l = L / d;
-  float cone = smoothstep(0.80, 0.95, dot(-l, uSpotDir));
+  float cone = smoothstep(0.6, 0.9, dot(-l, uSpotDir));
   float fall = clamp(1.0 - d / uSpotRange, 0.0, 1.0);
-  light += vec3(0.85, 0.95, 1.0) * uSpotOn * (cone * 1.8 + 0.08) * fall * fall * (0.35 + 0.65 * max(dot(n, l), 0.0));
+  float lit = uSpotOn * cone * fall * (0.5 + 0.5 * fall);
+  light += vec3(0.88, 0.96, 1.0) * (lit * 5.5 + uSpotOn * 0.15 * fall * fall) * (0.35 + 0.65 * max(dot(n, l), 0.0));
   // lumières ponctuelles (bioluminescence)
   for (int i = 0; i < 8; i++) {
     if (i >= uLightN) break;
@@ -148,6 +153,7 @@ void main() {
     float a = max(0.0, 1.0 - dd / uLights[i].w);
     light += uLightCol[i] * a * a * (0.4 + 0.6 * max(dot(n, P / dd), 0.0));
   }
+  light = min(light, vec3(2.0)); // évite de « brûler » les surfaces trop proches du projecteur
   vec3 col = base * light + base * (vE + uEm);
   // halo sur les bords (effet fantôme des créatures translucides)
   float rim = 1.0 - abs(dot(n, normalize(uCam - vW)));
@@ -155,11 +161,28 @@ void main() {
   float f = smoothstep(uFogNear, uFogFar, length(uCam - vW));
   // les objets lumineux percent un peu mieux le brouillard
   f *= 1.0 - clamp(vE + uEm + uRim * 0.3, 0.0, 1.0) * 0.55;
+  // ce que le projecteur éclaire se voit à travers l'eau trouble
+  f *= 1.0 - clamp(lit * 1.7, 0.0, 0.88);
+  // diffusion du faisceau dans l'eau : on voit les rayons de lumière
+  float beam = 0.0;
+  if (uSpotOn > 0.01) {
+    vec3 rd = vW - uCam;
+    float tl = min(length(rd), uSpotRange * 1.1);
+    rd = normalize(rd);
+    for (int i = 0; i < 8; i++) {
+      vec3 q = uCam + rd * ((float(i) + 0.5) / 8.0 * tl) - uSpotPos;
+      float dq = length(q) + 0.001;
+      float c = smoothstep(0.72, 0.96, dot(q / dq, uSpotDir));
+      float fq = clamp(1.0 - dq / uSpotRange, 0.0, 1.0);
+      beam += c * fq * fq;
+    }
+    beam *= tl / 8.0 * 0.009 * uSpotOn;
+  }
   if (uAlpha < 0.999) {
     // objets translucides : mélange additif qui s'efface dans le brouillard
     gl_FragColor = vec4(col * (1.0 - f), uAlpha);
   } else {
-    gl_FragColor = vec4(mix(col, uFog, f), 1.0);
+    gl_FragColor = vec4(mix(col, uFog, f) + uBeam * beam, 1.0);
   }
 }`;
   const PVS = `
@@ -206,7 +229,7 @@ void main() {
       this.p = program(gl, VS, FS);
       this.pp = program(gl, PVS, PFS);
       this.u = {};
-      for (const n of ['uModel', 'uVP', 'uInvScale2', 'uTint', 'uEm', 'uAlpha', 'uRim', 'uCam', 'uAmbient', 'uFog', 'uFogNear', 'uFogFar', 'uSpotPos', 'uSpotDir', 'uSpotRange', 'uSpotOn', 'uLights', 'uLightCol', 'uLightN']) this.u[n] = gl.getUniformLocation(this.p, n);
+      for (const n of ['uModel', 'uVP', 'uInvScale2', 'uTint', 'uEm', 'uAlpha', 'uRim', 'uCam', 'uAmbient', 'uFog', 'uFogNear', 'uFogFar', 'uSpotPos', 'uSpotDir', 'uSpotRange', 'uSpotOn', 'uBeam', 'uLights', 'uLightCol', 'uLightN']) this.u[n] = gl.getUniformLocation(this.p, n);
       this.a = ['aPos', 'aNormal', 'aColor', 'aEm'].map((n) => gl.getAttribLocation(this.p, n));
       this.pu = {};
       for (const n of ['uVP', 'uSize', 'uCam', 'uColor', 'uFar']) this.pu[n] = gl.getUniformLocation(this.pp, n);
@@ -256,6 +279,7 @@ void main() {
       gl.uniform3fv(this.u.uSpotDir, s.spot.dir);
       gl.uniform1f(this.u.uSpotRange, s.spot.range);
       gl.uniform1f(this.u.uSpotOn, s.spot.on);
+      gl.uniform3fv(this.u.uBeam, s.beam || [0.4, 0.5, 0.55]);
       const L = s.lights.slice(0, 8);
       const pos = new Float32Array(32), col = new Float32Array(24);
       L.forEach((l, i) => { pos.set([l.x, l.y, l.z, l.r], i * 4); col.set(l.col, i * 3); });
@@ -290,6 +314,14 @@ void main() {
         if (!this.blending) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE); gl.depthMask(false); gl.disable(gl.CULL_FACE); this.blending = true; }
       } else if (this.blending) { gl.disable(gl.BLEND); gl.depthMask(true); gl.enable(gl.CULL_FACE); this.blending = false; }
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+
+    // Fond d'eau autour de la caméra (sans écrire la profondeur) : reçoit les rayons du projecteur
+    background(mesh, pos, scale) {
+      const gl = this.gl;
+      gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
+      this.draw(mesh, { x: pos[0], y: pos[1], z: pos[2], s: scale });
+      gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
     }
 
     // Particules additives (points)

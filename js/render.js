@@ -17,6 +17,11 @@ window.W = window.W || {};
     M.box = R.shape(GX.Shape.box());
     M.cone = R.shape(GX.Shape.cyl(7, 0, 0.5), [0, 0.3, 0]);
     M.cyl = R.shape(GX.Shape.cyl(8), [0, 0.5, 0]);
+    { // dôme d'eau autour de la caméra (faces tournées vers l'intérieur)
+      const d = [];
+      GX.append(d, GX.Shape.ico(), [1, 1, 1], 0, { inward: [0, 0, 0] });
+      M.dome = R.mesh(d);
+    }
     for (let i = 0; i < SNOW * 3; i++) snow[i] = (Math.random() - 0.5) * SNOW_BOX;
   };
 
@@ -40,7 +45,7 @@ window.W = window.W || {};
 
   function drawSub(g) {
     const s = g.sub;
-    if (g.dead) return;
+    if (g.dead && !g.deadDiver) return;
     const B = frame(s.yaw, s.pitch);
     const o = { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch };
     const hull = s.hurt > 0 && Math.floor(g.t * 20) % 2 ? [1, 0.3, 0.2] : [1, 0.78, 0.2];
@@ -52,7 +57,7 @@ window.W = window.W || {};
     part(M.cyl, o, B, 0, 0, 2.35, { sx: 0.5, sy: 0.5, sz: 0.5, rx: Math.PI / 2, color: [0.3, 0.3, 0.32] });
     part(M.box, o, B, 0, 0, 2.75, { sx: 1.5, sy: 0.16, sz: 0.06, rz: s.prop, color: [0.55, 0.55, 0.6] });
     part(M.box, o, B, 0, 0, 2.75, { sx: 1.5, sy: 0.16, sz: 0.06, rz: s.prop + Math.PI / 2, color: [0.55, 0.55, 0.6] });
-    const lamp = s.lights ? 2 : 0;
+    const lamp = s.lights && g.mode !== 'diver' ? 2 : 0;
     part(M.box, o, B, 0.75, -0.45, -1.95, { s: 0.28, color: [0.9, 0.95, 1], em: lamp });
     part(M.box, o, B, -0.75, -0.45, -1.95, { s: 0.28, color: [0.9, 0.95, 1], em: lamp });
     // feu de position qui clignote
@@ -60,7 +65,7 @@ window.W = window.W || {};
   }
 
   function drawLeviathan(g, L) {
-    if (Math.hypot(L.x - g.sub.x, L.y - g.sub.y, L.z - g.sub.z) > 260) return;
+    if (Math.hypot(L.x - W.me(g).x, L.y - W.me(g).y, L.z - W.me(g).z) > 260) return;
     const n = L.seg.length;
     L.seg.forEach((p, i) => {
       const k = 1 - i / n;
@@ -81,7 +86,7 @@ window.W = window.W || {};
 
   // Les Colosses : créatures fantômes translucides (on voit leur squelette lumineux à travers le corps)
   function drawGiants(g) {
-    const s = g.sub;
+    const s = W.me(g);
     for (const G of g.giants) {
       if (G.eaten > 0) continue;
       if (Math.hypot(G.x - s.x, G.y - s.y, G.z - s.z) > 560 && !W.view) continue;
@@ -124,7 +129,7 @@ window.W = window.W || {};
   // Le Titan : le monstre secret de la Zone morte (~2,3 km). Corps opaque bleu nuit, marques rouges,
   // rangées de lumières qui ondulent le long du corps, tentacules lumineux autour de la tête.
   function drawTitan(g) {
-    const T = g.titan, s = g.sub;
+    const T = g.titan, s = W.me(g);
     const ref = W.view ? W.view.eye : [s.x, s.y, s.z];
     const far = W.view && W.view.zfar ? 1e9 : 1500;
     const skin = [0.05, 0.06, 0.17], skin2 = [0.08, 0.07, 0.2], red = [0.95, 0.16, 0.08], dot = [0.75, 0.92, 1], tip = [1, 0.55, 0.85];
@@ -195,9 +200,126 @@ window.W = window.W || {};
     }
   }
 
+  // ---------- le plongeur ----------
+  function drawDiver(g) {
+    const d = g.diver;
+    if (!d || g.dead) return;
+    const B = frame(d.yaw, d.pitch), o = { x: d.x, y: d.y, z: d.z, yaw: d.yaw, pitch: d.pitch };
+    const suit = d.hurt > 0 && Math.floor(g.t * 20) % 2 ? [1, 0.3, 0.2] : [1, 0.55, 0.15];
+    const dark = [0.12, 0.15, 0.22], kick = Math.sin(d.prop * 2.2) * 0.45;
+    part(M.ico, o, B, 0, 0, 0, { sx: 0.42, sy: 0.33, sz: 0.72, color: suit, em: 0.12 });
+    part(M.ico, o, B, 0, 0.38, 0.05, { sx: 0.24, sy: 0.2, sz: 0.55, color: [0.7, 0.72, 0.75] }); // bouteille
+    part(M.ico, o, B, 0, 0.14, -0.85, { s: 0.32, color: [0.88, 0.88, 0.92], em: 0.05 }); // casque
+    part(M.ico, o, B, 0, 0.1, -1.08, { sx: 0.24, sy: 0.18, sz: 0.12, color: [0.35, 0.85, 1], em: 0.7 }); // visière
+    part(M.box, o, B, 0, 0.44, -0.98, { s: 0.12, color: [0.95, 1, 1], em: d.lights ? 2.5 : 0.1 }); // lampe frontale
+    for (const sd of [-1, 1]) {
+      const stroke = Math.sin(d.prop * 1.1 + (sd > 0 ? 0 : Math.PI)) * 0.3;
+      part(M.box, o, B, sd * 0.48, -0.05, -0.55, { sx: 0.13, sy: 0.13, sz: 0.62, rx: stroke, color: suit });
+      part(M.box, o, B, sd * 0.17, -0.06, 0.95, { sx: 0.16, sy: 0.16, sz: 0.8, rx: sd * kick * 0.5, color: dark });
+      part(M.box, o, B, sd * 0.19, -0.06 + sd * kick * 0.25, 1.55, { sx: 0.3, sy: 0.04, sz: 0.55, rx: sd * kick, color: [0.15, 0.35, 0.9] });
+    }
+  }
+
+  // ---------- caisses de l'épave ----------
+  function drawCrates(g) {
+    const me = W.me(g);
+    for (const c of g.crates) {
+      if (Math.abs(c.x - me.x) > 150 || Math.abs(c.z - me.z) > 150) continue;
+      R.draw(M.box, { x: c.x, y: c.y, z: c.z, s: 1.6, ry: c.ry, color: [0.5, 0.36, 0.2], em: 0.04 });
+      if (!c.open) R.draw(M.box, { x: c.x, y: c.y + 0.85, z: c.z, sx: 1.2, sy: 0.12, sz: 0.3, ry: c.ry, color: [1, 0.85, 0.4], em: 1.2 + Math.sin(g.t * 3 + c.i) * 0.5 });
+      else R.draw(M.box, { x: c.x + 0.6, y: c.y + 1.2, z: c.z, sx: 1.6, sy: 0.12, sz: 1.6, ry: c.ry, rz: 1.1, color: [0.42, 0.3, 0.17] });
+    }
+  }
+
+  // ---------- baleine-récif ----------
+  const reef = (() => { let sd = 31; const rnd = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+    return Array.from({ length: 34 }, () => ({ x: (rnd() - 0.5) * 11, z: (rnd() - 0.5) * 44, h: 1 + rnd() * 3.5, c: [[1, 0.45, 0.5], [1, 0.7, 0.3], [0.6, 0.4, 1], [0.3, 0.95, 0.8], [0.9, 0.9, 0.4]][Math.floor(rnd() * 5)], glow: rnd() < 0.35 })); })();
+  function drawWhale(g, H) {
+    const me = W.me(g);
+    if (Math.hypot(H.x - me.x, H.y - me.y, H.z - me.z) > 520) return;
+    const B = frame(H.heading, 0), o = { x: H.x, y: H.y, z: H.z, yaw: H.heading, pitch: 0 };
+    const skin = [0.3, 0.36, 0.45], belly = [0.6, 0.62, 0.62];
+    const sw = Math.sin(H.t * 0.5);
+    part(M.ico, o, B, 0, 0, 0, { sx: 10, sy: 8.5, sz: 30, color: skin, em: 0.03 });
+    part(M.ico, o, B, 0, -2.5, -4, { sx: 8.5, sy: 6, sz: 24, color: belly });
+    part(M.ico, o, B, 0, 0.5, -26, { sx: 7.5, sy: 6.5, sz: 9, color: skin }); // tête
+    part(M.box, o, B, 0, -3.4, -30, { sx: 9, sy: 0.4, sz: 7, color: [0.15, 0.15, 0.18] }); // bouche
+    for (const sd of [-1, 1]) {
+      part(M.ico, o, B, sd * 6.6, 1.5, -28, { s: 0.7, color: [0.9, 0.95, 1], em: 0.8 }); // yeux
+      part(M.box, o, B, sd * 11, -3, -10, { sx: 9, sy: 0.6, sz: 4, rz: sd * (0.3 + sw * 0.15), color: skin }); // nageoires
+    }
+    part(M.box, o, B, 0, 0, 33 + 0, { sx: 4, sy: 3, sz: 8, rx: sw * 0.2, color: skin });
+    part(M.box, o, B, 0, sw * 1.5, 39, { sx: 16, sy: 0.6, sz: 5, rx: sw * 0.35, color: skin }); // queue
+    // le récif qui pousse sur son dos
+    for (const c of reef) {
+      const y = 7.4 * Math.sqrt(Math.max(0, 1 - Math.pow(c.x / 10, 2) - Math.pow(c.z / 30, 2)));
+      part(M.cone, o, B, c.x, y + c.h * 0.35, c.z, { sx: 0.9, sy: c.h, sz: 0.9, color: c.c, em: c.glow ? 1 : 0.2 });
+    }
+  }
+
+  // ---------- requin des kelps ----------
+  function drawShark(g, K) {
+    const me = W.me(g);
+    if (Math.hypot(K.x - me.x, K.y - me.y, K.z - me.z) > 160) return;
+    const B = frame(K.heading, K.pitch), o = { x: K.x, y: K.y, z: K.z, yaw: K.heading, pitch: K.pitch };
+    const skin = [0.32, 0.38, 0.36], belly = [0.75, 0.75, 0.7], wag = Math.sin(K.t * (K.state === 'chase' ? 9 : 4)) * 0.35;
+    part(M.ico, o, B, 0, 0, 0, { sx: 0.85, sy: 1, sz: 3, color: skin });
+    part(M.ico, o, B, 0, -0.35, -0.6, { sx: 0.7, sy: 0.6, sz: 2.3, color: belly });
+    part(M.cone, o, B, 0, 0.9, 0.2, { sx: 0.25, sy: 1.5, sz: 1.2, rx: 0.4, color: skin });
+    part(M.box, o, B, 0, 0, 3.6, { sx: 0.12, sy: 2.4, sz: 1.2, rz: wag, rx: 0.2, color: skin });
+    for (const sd of [-1, 1]) {
+      part(M.box, o, B, sd * 1.2, -0.5, -0.4, { sx: 1.4, sy: 0.1, sz: 0.7, rz: sd * 0.35, color: skin });
+      part(M.ico, o, B, sd * 0.5, 0.25, -2.4, { s: 0.14, color: [1, 0.9, 0.3], em: 1.5 });
+    }
+    const open = K.state === 'chase' ? 0.35 : 0.05;
+    part(M.box, o, B, 0, -0.55 - open * 0.5, -2.6, { sx: 0.8, sy: 0.15 + open, sz: 0.7, color: [0.6, 0.1, 0.12], em: 0.3 });
+  }
+
+  // ---------- serpent de lave ----------
+  function drawSerpent(g, Sp) {
+    const me = W.me(g);
+    if (Math.hypot(Sp.x - me.x, Sp.y - me.y, Sp.z - me.z) > 180) return;
+    const n = Sp.seg.length, angry = Sp.state === 'chase';
+    Sp.seg.forEach((p, i) => {
+      const r = 0.75 * (1 - i / n) + 0.2;
+      R.draw(M.ico, { x: p[0], y: p[1], z: p[2], s: r, ry: i, color: i % 2 ? [0.12, 0.08, 0.08] : [0.2, 0.1, 0.08] });
+      R.draw(M.ico, { x: p[0], y: p[1] + r * 0.6, z: p[2], s: r * 0.35, color: [1, 0.45, 0.08], em: 1.4 + Math.sin(g.t * 4 - i * 0.6) * 0.8 + (angry ? 1 : 0) });
+    });
+    const B = frame(Sp.heading, Sp.pitch), o = { x: Sp.x, y: Sp.y, z: Sp.z, yaw: Sp.heading, pitch: Sp.pitch };
+    part(M.ico, o, B, 0, 0, -0.3, { sx: 0.8, sy: 0.6, sz: 1.3, color: [0.18, 0.09, 0.07] });
+    for (const sd of [-1, 1]) part(M.ico, o, B, sd * 0.45, 0.3, -0.9, { s: 0.18, color: [1, 0.85, 0.2], em: 3 });
+    part(M.box, o, B, 0, -0.25, -1.3, { sx: 0.6, sy: angry ? 0.35 : 0.08, sz: 0.5, color: [1, 0.35, 0.05], em: 1.5 });
+  }
+
+  // ---------- mantas et tortues ----------
+  function drawGlider(g, G) {
+    const me = W.me(g);
+    if (Math.hypot(G.x - me.x, G.y - me.y, G.z - me.z) > 220) return;
+    const B = frame(G.heading, G.pitch), o = { x: G.x, y: G.y, z: G.z, yaw: G.heading, pitch: G.pitch };
+    if (G.type === 'manta') {
+      const flap = Math.sin(G.t * 1.3) * 0.45;
+      part(M.ico, o, B, 0, 0, 0, { sx: 1.8, sy: 0.55, sz: 2.6, color: [0.14, 0.16, 0.22] });
+      for (const sd of [-1, 1]) {
+        part(M.box, o, B, sd * 3.2, sd * 0 + flap * 1.3, 0.2, { sx: 3.6, sy: 0.18, sz: 2.4, rz: sd * flap, color: [0.14, 0.16, 0.22] });
+        part(M.box, o, B, sd * 0.9, -0.2, -2.6, { sx: 0.3, sy: 0.15, sz: 1.1, rx: 0.3, color: [0.2, 0.22, 0.28] });
+        part(M.ico, o, B, sd * 1.3, -0.4, 0.4, { s: 0.35, color: [0.9, 0.92, 0.95], em: 0.4 });
+      }
+      part(M.box, o, B, 0, 0, 4.5, { sx: 0.08, sy: 0.08, sz: 4, color: [0.14, 0.16, 0.22] });
+    } else {
+      const pad = Math.sin(G.t * 1.1) * 0.5;
+      part(M.ico, o, B, 0, 0.3, 0, { sx: 1.7, sy: 0.85, sz: 2.1, color: [0.35, 0.4, 0.2] });
+      part(M.ico, o, B, 0, -0.15, 0, { sx: 1.5, sy: 0.4, sz: 1.9, color: [0.75, 0.68, 0.45] });
+      part(M.ico, o, B, 0, 0.1, -2.3, { sx: 0.5, sy: 0.45, sz: 0.7, color: [0.5, 0.55, 0.35] });
+      for (const sd of [-1, 1]) {
+        part(M.box, o, B, sd * 1.9, -0.1, -0.9, { sx: 1.8, sy: 0.12, sz: 0.6, rz: sd * pad, ry: sd * 0.3, color: [0.5, 0.55, 0.35] });
+        part(M.box, o, B, sd * 1.2, -0.1, 1.6, { sx: 0.9, sy: 0.12, sz: 0.5, rz: -sd * pad * 0.6, color: [0.5, 0.55, 0.35] });
+      }
+    }
+  }
+
   // ---------- petits poissons ----------
   function drawFish(g) {
-    const ref = W.view ? W.view.eye : [g.sub.x, g.sub.y, g.sub.z];
+    const ref = W.view ? W.view.eye : [W.me(g).x, W.me(g).y, W.me(g).z];
     for (const S of g.fish) {
       if (Math.abs(S.x - ref[0]) > 120 || Math.abs(S.z - ref[2]) > 120 || Math.abs(S.y - ref[1]) > 90) continue;
       const f = W.FISH[S.sp];
@@ -224,7 +346,7 @@ window.W = window.W || {};
 
   // ---------- poisson-lanterne ----------
   function drawLantern(g, Ln) {
-    const ref = W.view ? W.view.eye : [g.sub.x, g.sub.y, g.sub.z];
+    const ref = W.view ? W.view.eye : [W.me(g).x, W.me(g).y, W.me(g).z];
     const lure = W.lanternLure(Ln);
     const far = Math.hypot(Ln.x - ref[0], Ln.y - ref[1], Ln.z - ref[2]);
     if (far > 600) return;
@@ -259,7 +381,7 @@ window.W = window.W || {};
   // ---------- pieuvre géante ----------
   function drawOctopus(g) {
     const O = g.octopus;
-    const ref = W.view ? W.view.eye : [g.sub.x, g.sub.y, g.sub.z];
+    const ref = W.view ? W.view.eye : [W.me(g).x, W.me(g).y, W.me(g).z];
     if (Math.hypot(O.x - ref[0], O.y - ref[1], O.z - ref[2]) > 260) return;
     const B = frame(O.heading, 0), o = { x: O.x, y: O.y, z: O.z, yaw: O.heading, pitch: 0 };
     const skin = [0.55, 0.16, 0.2], skin2 = [0.68, 0.24, 0.26], spot = [1, 0.45, 0.65];
@@ -289,7 +411,7 @@ window.W = window.W || {};
   }
 
   function drawAngler(g, A) {
-    if (Math.hypot(A.x - g.sub.x, A.y - g.sub.y, A.z - g.sub.z) > 200) return;
+    if (Math.hypot(A.x - W.me(g).x, A.y - W.me(g).y, A.z - W.me(g).z) > 200) return;
     const B = frame(A.face, 0);
     const o = { x: A.x, y: A.y, z: A.z, yaw: A.face, pitch: 0 };
     const open = A.state === 'lunge' ? 1.2 : 0.2 + Math.sin(A.t) * 0.1;
@@ -308,7 +430,7 @@ window.W = window.W || {};
   }
 
   function drawFauna(g) {
-    const s = g.sub;
+    const s = W.me(g);
     for (const j of g.jellies) {
       if (Math.hypot(j.x - s.x, j.y - s.y, j.z - s.z) > 150) continue;
       const pulse = 1 + Math.sin(j.t * 2) * 0.12;
@@ -333,7 +455,7 @@ window.W = window.W || {};
   }
 
   function drawResources(g) {
-    const s = g.sub;
+    const s = W.me(g);
     for (const r of g.resources) {
       if (r.taken > 0 || Math.abs(r.x - s.x) > 170 || Math.abs(r.z - s.z) > 170 || Math.abs(r.y - s.y) > 170) continue;
       const c = W.RES[r.type].color;
@@ -358,8 +480,9 @@ window.W = window.W || {};
 
   // Lumières ponctuelles les plus utiles autour du joueur (8 au maximum)
   function lights(g) {
-    const s = g.sub;
+    const s = W.me(g);
     const cand = [];
+    // (les lumières sont choisies autour de l'entité contrôlée)
     const add = (x, y, z, r, col) => { const d = Math.hypot(x - s.x, y - s.y, z - s.z); if (d < r + 30) cand.push({ x, y, z, r, col, d }); };
     for (const gl of W.glows) if (Math.abs(gl.x - s.x) < 60 && Math.abs(gl.z - s.z) < 60 && Math.abs(gl.y - s.y) < 60) add(gl.x, gl.y, gl.z, gl.r, gl.col);
     for (const A of g.anglers) {
@@ -371,6 +494,10 @@ window.W = window.W || {};
     for (const L of g.leviathans) add(L.x, L.y, L.z, 14, [0.15, 0.5, 0.6]);
     for (const Ln of g.lanterns) { const p = W.lanternLure(Ln); add(p[0], p[1], p[2], 26, [0.55, 0.75, 0.25]); }
     add(g.octopus.x, g.octopus.y, g.octopus.z, 30, [0.45, 0.2, 0.4]);
+    for (const Sp of g.serpents) add(Sp.x, Sp.y, Sp.z, 16, [1, 0.4, 0.08]);
+    for (const H of g.whales) add(H.x, H.y + 9, H.z, 40, [0.4, 0.55, 0.6]);
+    for (const c of g.crates) if (!c.open) add(c.x, c.y + 1, c.z, 9, [1, 0.8, 0.4]);
+    if (W.diving(g)) add(g.sub.x, g.sub.y + 1.5, g.sub.z, 14, [1, 0.75, 0.3]); // balise du sous-marin garé
     const h = W.heart;
     add(h.x, h.y + 6, h.z, 80, [0.5 + Math.sin(g.t) * 0.1, 0.8, 1].map((v) => v * 1.3));
     for (const G of g.giants) if (!(G.eaten > 0)) add(G.x, G.y, G.z, 70 * G.size, G.glow.map((v) => v * 0.8));
@@ -385,45 +512,79 @@ window.W = window.W || {};
     return cand.slice(0, 8);
   }
 
+  // Clarté de l'eau selon la zone : claire au Lagon, très sombre dans la Zone morte
+  const WATER = {
+    lagon: { far: 210, col: [0.06, 0.27, 0.33], amb: 1 },
+    plaines: { far: 160, col: [0.05, 0.23, 0.29], amb: 0.92 },
+    epave: { far: 140, col: [0.05, 0.21, 0.25], amb: 0.85 },
+    kelp: { far: 125, col: [0.06, 0.23, 0.15], amb: 0.9, tint: [0.9, 1.05, 0.8] },
+    foret: { far: 110, col: [0.03, 0.19, 0.2], amb: 0.72 },
+    champi: { far: 90, col: [0.08, 0.05, 0.16], amb: 0.6, tint: [1, 0.8, 1.1] },
+    cristal: { far: 95, col: [0.05, 0.06, 0.17], amb: 0.55 },
+    canyons: { far: 80, col: [0.09, 0.04, 0.04], amb: 0.5, tint: [1.15, 0.85, 0.8] },
+    lave: { far: 140, col: [0.17, 0.05, 0.02], amb: 1.2, tint: [1.6, 0.7, 0.4], glow: 0.75 }, // la lave éclaire elle-même la zone
+    fosse: { far: 55, col: [0.02, 0.03, 0.06], amb: 0.35 },
+    vide: { far: 40, col: [0.008, 0.016, 0.03], amb: 0.22 },
+    dead: { far: 24, col: [0.018, 0.0, 0.007], amb: 0.1, tint: [1.3, 0.6, 0.6] },
+  };
+  const water = { far: 210, col: [0.06, 0.27, 0.33], amb: 1, tint: [1, 1, 1], glow: 0, init: false };
+  let embers = [];
+
   W.render = (g, dt) => {
-    const s = g.sub;
+    const s = W.me(g);
+    const diving = W.diving(g);
     const B = frame(s.yaw, s.pitch);
-    // caméra derrière le sous-marin, qui reste dans le puits
-    const want = { x: s.x - B.f[0] * 9 + B.u[0] * 2.6, y: s.y - B.f[1] * 9 + B.u[1] * 2.6, z: s.z - B.f[2] * 9 + B.u[2] * 2.6 };
+    // caméra derrière le sous-marin (ou plus près, derrière le plongeur)
+    const back = diving ? 4.2 : 9, up = diving ? 1.1 : 2.6;
+    const want = { x: s.x - B.f[0] * back + B.u[0] * up, y: s.y - B.f[1] * back + B.u[1] * up, z: s.z - B.f[2] * back + B.u[2] * up };
     if (!cam.init) { Object.assign(cam, want); cam.init = true; }
     const k = 1 - Math.exp(-6 * dt);
     cam.x += (want.x - cam.x) * k; cam.y += (want.y - cam.y) * k; cam.z += (want.z - cam.z) * k;
-    W.collide(cam, 1.5);
+    W.collide(cam, diving ? 0.6 : 1.5);
     const ov = W.view; // vue libre (outil de captures et de débogage : W.view = { eye, target, far })
 
+    // l'eau change doucement de couleur et de clarté selon la zone
     const depth = -s.y;
-    const t = Math.min(1, depth / 300);
-    let fog = [0.03 * (1 - t) + 0.002, 0.13 * (1 - t) + 0.005, 0.18 * (1 - t) + 0.012];
-    // la Zone morte : eau plus sombre, teintée de rouge
-    // le Grand Vide : eau plus sombre ; la Zone morte : teintée de rouge
-    const pr = Math.hypot(s.x, s.z);
-    const dv = Math.max(0, Math.min(1, (pr - W.SAFE) / 120));
-    const dk = Math.max(0, Math.min(1, (pr - (W.DEAD - 60)) / 80));
-    fog = fog.map((v, i) => v * (1 - dv * 0.45));
-    fog = fog.map((v, i) => v * (1 - dk * 0.7) + [0.025, 0, 0.008][i] * dk);
-    const range = W.stat(g, 'lights');
+    const t = Math.min(1, depth / 350);
+    const zone = WATER[W.biomeAt(s.x, s.z, s.y)] || WATER.plaines;
+    const kw = water.init ? 1 - Math.exp(-1.2 * dt) : 1;
+    water.init = true;
+    water.far += (zone.far - water.far) * kw;
+    water.amb += (zone.amb - water.amb) * kw;
+    water.glow += ((zone.glow || 0) - water.glow) * kw;
+    for (let i = 0; i < 3; i++) { water.col[i] += (zone.col[i] - water.col[i]) * kw; water.tint[i] += ((zone.tint || [1, 1, 1])[i] - water.tint[i]) * kw; }
+    const td = t * (1 - water.glow); // profondeur « ressentie » (une zone qui brille reste éclairée)
+    const dark = 1 - 0.86 * td;
+    const fog = water.col.map((v, i) => v * dark + [0.002, 0.004, 0.01][i]);
+    const amb = [0.45, 0.57, 0.66].map((v, i) => v * water.amb * water.tint[i] * (1 - 0.84 * td) + [0.03, 0.035, 0.05][i]);
+    const lightsOn = s.lights && !g.dead;
+    const range = diving ? W.DIVER.lamp + g.save.up.lights * 5 : W.stat(g, 'lights');
     const shake = s.hurt > 0 ? (Math.random() - 0.5) * 0.4 : 0;
-    const fogFar = ov && ov.far ? ov.far : ((1 - t) * 120 + t * (s.lights ? range * 1.15 : 32)) * (1 - dk * 0.35);
+    const fogFar = ov && ov.far ? ov.far : Math.max(18, water.far * (1 - 0.45 * td));
+    // couleur des rayons du projecteur : plus visibles dans l'eau sombre
+    const beam = [0.55, 0.68, 0.75].map((v) => v * (0.1 + 0.9 * Math.max(0, 1 - water.amb * (1 - td))));
+    // en eau claire et lumineuse, les projecteurs comptent moins ; dans le noir, ils sont à pleine puissance
+    const spotPower = Math.max(0.15, Math.min(1, 1.1 - water.amb * (1 - td) * 0.95));
+    const spotPos = diving ? [s.x + B.u[0] * 0.45 + B.f[0] * 1.1, s.y + B.u[1] * 0.45 + B.f[1] * 1.1, s.z + B.u[2] * 0.45 + B.f[2] * 1.1] : [s.x + B.f[0] * 2.2, s.y + B.f[1] * 2.2, s.z + B.f[2] * 2.2];
     R.begin({
       eye: ov ? ov.eye : [cam.x + shake, cam.y + shake, cam.z],
-      target: ov ? ov.target : [s.x + B.f[0] * 4, s.y + B.f[1] * 4 + 0.6, s.z + B.f[2] * 4],
+      target: ov ? ov.target : diving ? [s.x + B.f[0] * 3, s.y + B.f[1] * 3 + 0.4, s.z + B.f[2] * 3] : [s.x + B.f[0] * 4, s.y + B.f[1] * 4 + 0.6, s.z + B.f[2] * 4],
       fov: 1.15,
-      ambient: [0.09 + 0.36 * (1 - t), 0.11 + 0.46 * (1 - t), 0.16 + 0.5 * (1 - t)],
+      ambient: amb,
       fog,
       fogNear: 3,
       zfar: ov && ov.zfar,
       fogFar,
-      spot: { pos: [s.x + B.f[0] * 2.2, s.y + B.f[1] * 2.2, s.z + B.f[2] * 2.2], dir: B.f, range, on: s.lights && !g.dead ? 1 : 0 },
+      beam,
+      spot: { pos: spotPos, dir: B.f, range, on: lightsOn ? spotPower : 0 },
       lights: lights(g),
     });
+    // l'eau autour de la caméra (pour voir les rayons du projecteur dans le vide)
+    const eye0 = ov ? ov.eye : [cam.x, cam.y, cam.z];
+    if (lightsOn && !(ov && ov.zfar)) R.background(M.dome, eye0, 1200);
     // tuiles du fond et du décor autour de la caméra
     const eye = ov ? ov.eye : [cam.x, cam.y, cam.z];
-    const reach = ov ? 1e9 : Math.max(320, fogFar * 2.6) + 150;
+    const reach = ov ? 1e9 : Math.max(340, fogFar * 2.4, range * 1.4) + 150;
     for (const c of world.cells) {
       if (Math.hypot(c.x - eye[0], c.z - eye[2]) > reach) continue;
       if (c.terrain) R.draw(c.terrain);
@@ -431,7 +592,7 @@ window.W = window.W || {};
     }
     const h = W.heart;
     if (Math.hypot(h.x - s.x, h.y - s.y, h.z - s.z) < 450) R.draw(world.heart, { em: Math.sin(g.t * 1.5) * 0.25 });
-    if (s.y > -160) R.draw(world.surface);
+    if (s.y > -90) R.draw(world.surface);
     if (Math.hypot(s.x, s.z) < 260 && s.y > -140) R.draw(world.station);
     drawResources(g);
     drawFauna(g);
@@ -441,6 +602,12 @@ window.W = window.W || {};
     drawOctopus(g);
     for (const A of g.anglers) drawAngler(g, A);
     drawSub(g);
+    drawDiver(g);
+    drawCrates(g);
+    for (const H of g.whales) drawWhale(g, H);
+    for (const K of g.sharks) drawShark(g, K);
+    for (const Sp of g.serpents) drawSerpent(g, Sp);
+    for (const G of g.gliders) drawGlider(g, G);
     drawTitan(g);
     // créatures translucides en dernier (mélange additif)
     drawGiants(g);
@@ -460,10 +627,24 @@ window.W = window.W || {};
 
     // bulles derrière l'hélice
     const speed = Math.hypot(...s.vel);
-    if (!g.dead && Math.random() < speed * dt * 3) bubbles.push({ x: s.x - B.f[0] * 3, y: s.y - B.f[1] * 3, z: s.z - B.f[2] * 3, life: 2.5 });
+    if (!g.dead && !diving && Math.random() < speed * dt * 3) bubbles.push({ x: s.x - B.f[0] * 3, y: s.y - B.f[1] * 3, z: s.z - B.f[2] * 3, life: 2.5 });
     bubbles.forEach((b) => { b.y += dt * 2.2; b.x += Math.sin(b.life * 7) * dt * 0.4; b.life -= dt; });
     bubbles = bubbles.filter((b) => b.life > 0).slice(-120);
+    // le plongeur respire : bulles qui remontent du casque
+    if (diving && !g.dead && Math.random() < dt * 2.2) for (let i = 0; i < 4; i++) bubbles.push({ x: s.x + B.u[0] * 0.5 + (Math.random() - 0.5) * 0.2, y: s.y + 0.5 + i * 0.15, z: s.z + B.u[2] * 0.5, life: 2 });
     if (bubbles.length) R.points(new Float32Array(bubbles.flatMap((b) => [b.x, b.y, b.z])), [0.5, 0.75, 0.85], 16);
+    // braises qui s'échappent des cheminées volcaniques
+    for (const v of W.vents) {
+      if (Math.abs(v.x - s.x) > 140 || Math.abs(v.z - s.z) > 140) continue;
+      if (Math.random() < dt * 6) embers.push({ x: v.x + (Math.random() - 0.5), y: v.y + 0.5, z: v.z + (Math.random() - 0.5), vx: (Math.random() - 0.5) * 0.8, vz: (Math.random() - 0.5) * 0.8, life: 4 + Math.random() * 3 });
+    }
+    if (W.volcano && Math.hypot(W.volcano.x - s.x, W.volcano.z - s.z) < 260 && Math.random() < dt * 14) {
+      const a = Math.random() * Math.PI * 2, r = Math.random() * 40;
+      embers.push({ x: W.volcano.x + Math.cos(a) * r, y: W.volcano.y + 1, z: W.volcano.z + Math.sin(a) * r, vx: 0, vz: 0, life: 6 });
+    }
+    embers.forEach((e) => { e.y += dt * 3.2; e.x += e.vx * dt; e.z += e.vz * dt; e.life -= dt; });
+    embers = embers.filter((e) => e.life > 0).slice(-400);
+    if (embers.length) R.points(new Float32Array(embers.flatMap((e) => [e.x, e.y, e.z])), [1, 0.45, 0.1], 14);
   };
 
   W.resetCamera = () => { cam.init = false; };

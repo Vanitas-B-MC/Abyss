@@ -36,7 +36,7 @@
   }
 
   // ---------- atelier de la station ----------
-  const RES_ORDER = ['corail', 'cristal', 'nodule', 'perle'];
+  const RES_ORDER = ['corail', 'cristal', 'nodule', 'perle', 'fibre', 'spore', 'magma', 'fragment'];
   const chip = (k, n, ok) => `<span class="res ${ok === false ? 'missing' : ''}" style="--c:rgb(${W.RES[k].color.map((v) => Math.round(v * 255)).join(',')})">${n} ${W.RES[k].name}</span>`;
   function openStation() {
     if (!g || !g.atStation || screen !== 'play') return;
@@ -47,7 +47,7 @@
   }
   function closeStation() { if (screen !== 'station') return; screen = 'play'; show(null); lock(); }
   function renderStation() {
-    $('#bank').innerHTML = RES_ORDER.map((k) => chip(k, g.save.bank[k])).join('');
+    $('#bank').innerHTML = RES_ORDER.map((k) => chip(k, g.save.bank[k] || 0)).join('');
     const box = $('#upgrades');
     box.innerHTML = '';
     for (const u of W.UPGRADES) {
@@ -55,7 +55,7 @@
       const cur = u.values[lv], next = u.values[lv + 1];
       const card = document.createElement('div');
       card.className = 'up-card';
-      const cost = lv < 4 ? Object.entries(W.COSTS[lv]).map(([k, n]) => chip(k, n, g.save.bank[k] >= n)).join('') : '';
+      const cost = lv < 4 ? Object.entries(W.costOf(u.id, lv)).map(([k, n]) => chip(k, n, (g.save.bank[k] || 0) >= n)).join('') : '';
       const valTxt = (v) => (u.id === 'sonar' && v === 0 ? 'aucun' : `${v} ${u.unit}`);
       card.innerHTML = `
         <div class="up-head"><span class="icon">${u.icon}</span><div><b>${u.name}</b><small>${u.desc}</small></div></div>
@@ -74,30 +74,37 @@
 
   // ---------- HUD ----------
   function hud() {
-    const s = g.sub;
+    const s = W.me(g), diving = W.diving(g);
     const depth = Math.max(0, -s.y);
     $('#depth').textContent = `${Math.round(depth)} m`;
-    const maxD = W.stat(g, 'coque');
-    $('#maxDepth').textContent = `Coque : ${maxD} m max`;
+    const maxD = diving ? W.stat(g, 'scaph') : W.stat(g, 'coque');
+    $('#maxDepth').textContent = diving ? `Scaphandre : ${maxD} m max` : `Coque : ${maxD} m max`;
+    $('#hullLabel').textContent = diving ? 'Santé' : 'Coque';
     const over = g.pressure > 0;
     $('#depthBox').classList.toggle('danger', over);
     const pd = Math.hypot(s.x, s.z);
     $('#warn').textContent = pd > W.DEAD ? '⚠ ZONE MORTE — FAIS DEMI-TOUR !' : over ? '⚠ PRESSION CRITIQUE — REMONTE !' : s.o2 < 20 && depth > 2.5 ? '⚠ OXYGÈNE FAIBLE' : pd > W.DEAD - 80 ? 'Bord de la Zone morte…' : pd > W.SAFE + 30 ? 'Le Grand Vide' : '';
-    const o2max = W.stat(g, 'o2');
+    const o2max = diving ? W.DIVER.o2(g.save.up.scaph) : W.stat(g, 'o2');
     $('#o2').style.width = `${(s.o2 / o2max) * 100}%`;
     $('#o2Text').textContent = `${Math.ceil(s.o2)} s`;
     $('#hull').style.width = `${s.hull}%`;
     $('#hullText').textContent = `${Math.ceil(s.hull)} %`;
     $('#cargo').innerHTML = RES_ORDER.filter((k) => g.cargo[k]).map((k) => chip(k, g.cargo[k])).join('') || '<span class="muted">Soute vide</span>';
-    $('#lightsInd').textContent = s.lights ? '🔦 Projecteurs [F]' : '🌑 Projecteurs éteints [F]';
+    $('#lightsInd').textContent = diving ? (s.lights ? '🔦 Lampe frontale [F]' : '🌑 Lampe éteinte [F]') : s.lights ? '🔦 Projecteurs [F]' : '🌑 Projecteurs éteints [F]';
     $('#lightsInd').classList.toggle('off', !s.lights);
     const sonar = W.stat(g, 'sonar');
-    $('#sonarInd').textContent = sonar ? (s.sonarT > 0 ? `📡 Sonar ${Math.ceil(s.sonarT)} s` : '📡 Sonar prêt [R]') : '';
+    $('#sonarInd').textContent = diving ? '🤿 Plongée hors du sous-marin' : sonar ? (s.sonarT > 0 ? `📡 Sonar ${Math.ceil(s.sonarT)} s` : '📡 Sonar prêt [R]') : '';
     $('#zone').textContent = g.zone ? g.zone.name : '';
     $('#zone').style.opacity = Math.min(1, g.zoneShow);
     $('#message').textContent = g.message ? g.message.text : '';
     $('#message').style.opacity = g.message ? Math.min(1, g.message.t) : 0;
-    $('#prompt').textContent = g.atStation && screen === 'play' ? '[E] Atelier de la station' : '';
+    let prompt = '';
+    if (screen === 'play' && !g.dead) {
+      if (g.atStation) prompt = '[E] Atelier de la station';
+      else if (diving) prompt = W.nearSub(g) ? '[E] Remonter à bord' : '';
+      else if (depth > 1.5 && Math.hypot(...g.sub.vel) < 3) prompt = '[E] Sortir du sous-marin';
+    }
+    $('#prompt').textContent = prompt;
     $('#hurt').style.opacity = s.hurt > 0 ? s.hurt * 1.4 : s.hull < 25 ? 0.25 + Math.sin(g.t * 5) * 0.1 : 0;
     // jauge de profondeur sur le côté
     $('#gaugeSub').style.top = `${Math.min(100, (depth / 1250) * 100)}%`;
@@ -127,10 +134,14 @@
     // échos du sonar
     if (g.ping) {
       c.fillStyle = '#ff4b3e';
-      for (const t of [...g.leviathans, ...g.lanterns, ...g.anglers, ...g.giants, g.titan]) if (!(t.eaten > 0) && Math.hypot(t.x - g.ping.x, t.z - g.ping.z) < g.ping.range * 1.6) { const [tx, tz] = toMap(t.x, t.z); c.fillRect(tx - 2, tz - 2, 4, 4); }
+      for (const t of [...g.leviathans, ...g.lanterns, ...g.anglers, ...g.sharks, ...g.serpents, ...g.giants, g.titan]) if (!(t.eaten > 0) && Math.hypot(t.x - g.ping.x, t.z - g.ping.z) < g.ping.range * 1.6) { const [tx, tz] = toMap(t.x, t.z); c.fillRect(tx - 2, tz - 2, 4, 4); }
     }
-    // sous-marin (flèche orientée)
-    const s = g.sub, [px, pz] = toMap(s.x, s.z);
+    // le sous-marin garé
+    if (W.diving(g)) { const [qx, qz] = toMap(g.sub.x, g.sub.z); c.fillStyle = '#ffb84d'; c.beginPath(); c.arc(qx, qz, 3, 0, Math.PI * 2); c.fill(); }
+    // l'épave, une fois aperçue
+    if (W.wreck && g.save.deepest > 40) { const [wx, wz] = toMap(W.wreck.x, W.wreck.z); c.strokeStyle = '#d9c48a'; c.lineWidth = 1.5; c.strokeRect(wx - 3, wz - 3, 6, 6); }
+    // sous-marin ou plongeur (flèche orientée)
+    const s = W.me(g), [px, pz] = toMap(s.x, s.z);
     c.save(); c.translate(px, pz); c.rotate(s.yaw);
     c.fillStyle = '#5ee7ff'; c.beginPath(); c.moveTo(0, -7); c.lineTo(5, 5); c.lineTo(0, 2); c.lineTo(-5, 5); c.closePath(); c.fill();
     c.restore();
@@ -147,8 +158,10 @@
   function showDead(cause) {
     screen = 'over';
     unlock();
-    const why = { pression: 'La pression a broyé la coque.', o2: 'Tu as manqué d’oxygène.', leviathan: 'Le léviathan des canyons t’a eu.', baudroie: 'Une baudroie géante t’a happé.', lanterne: 'Tu t’es approché de la lampe d’un poisson-lanterne. Sa gueule t’attendait juste derrière.', choc: 'La coque s’est brisée contre la roche.', colosse: 'Un Colosse de la Zone morte t’a broyé.', titan: 'Tu t’es approché de la gueule du Titan. Il t’a avalé sans même s’en rendre compte.' }[cause] || 'La coque a cédé.';
+    const diverWhy = { pression: 'La pression a écrasé ton scaphandre.', o2: 'Ton plongeur a manqué d’oxygène.', choc: 'Ton plongeur s’est blessé contre la roche.' };
+    const why = (g.deadDiver && diverWhy[cause]) || { pression: 'La pression a broyé la coque.', requin: 'Un requin des kelps t’a attrapé.', serpent: 'Un serpent de lave a jailli de sa cheminée.', o2: 'Tu as manqué d’oxygène.', leviathan: 'Le léviathan des canyons t’a eu.', baudroie: 'Une baudroie géante t’a happé.', lanterne: 'Tu t’es approché de la lampe d’un poisson-lanterne. Sa gueule t’attendait juste derrière.', choc: 'La coque s’est brisée contre la roche.', colosse: 'Un Colosse de la Zone morte t’a broyé.', titan: 'Tu t’es approché de la gueule du Titan. Il t’a avalé sans même s’en rendre compte.' }[cause] || 'La coque a cédé.';
     $('#deadWhy').textContent = `${why} Ta cargaison est perdue, mais tes améliorations sont gardées.`;
+    $('#deadTitle').textContent = g.deadDiver ? 'Plongeur perdu' : 'Naufrage';
     show('dead');
   }
   function showWin() {
@@ -176,8 +189,9 @@
         });
         mdx = mdy = 0;
         flushEvents();
-        const danger = g.pressure > 0 || (g.sub.o2 < 20 && !g.atStation) || g.sub.hull < 25;
-        SND.update(dt, -g.sub.y, Math.hypot(...g.sub.vel), danger && !g.dead);
+        const me = W.me(g);
+        const danger = g.pressure > 0 || (me.o2 < 20 && !g.atStation) || me.hull < 25;
+        SND.update(dt, -me.y, Math.hypot(...me.vel), danger && !g.dead);
       }
       W.render(g, screen === 'play' ? dt : 0);
       hud();
@@ -217,8 +231,12 @@
       keys[e.code] = true;
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
-      if (e.code === 'KeyF' && screen === 'play' && g && !g.dead) { g.sub.lights = !g.sub.lights; SND.play('lights'); }
-      if (e.code === 'KeyE') { if (screen === 'station') closeStation(); else openStation(); }
+      if (e.code === 'KeyF' && screen === 'play' && g && !g.dead) { const me = W.me(g); me.lights = !me.lights; SND.play('lights'); }
+      if (e.code === 'KeyE') {
+        if (screen === 'station') closeStation();
+        else if (g && screen === 'play' && g.atStation) openStation();
+        else if (g && screen === 'play') { W.toggleDive(g); flushEvents(); W.resetCamera(); }
+      }
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (performance.now() - unlockedAt < 400) return;
         if (screen === 'station') closeStation();

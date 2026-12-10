@@ -1,7 +1,8 @@
 /*
- * Le monde : un océan ouvert d'environ 2 km de large avec un fond marin en relief.
+ * Le monde : un océan ouvert d'environ 2,8 km de large avec un fond marin en relief.
  * Biomes : Lagon (centre), Plaines, Forêt lumineuse, Canyons rouges, Champs de cristal,
- * Grande Fosse (jusqu'à 1 200 m). Tout autour : le Grand Vide (300 m d'eau sans fond),
+ * Grande Fosse (jusqu'à 1 200 m), Forêt de kelp, Récif aux champignons, Champs de lave,
+ * et l'Épave de l'Argonaute. Tout autour : le Grand Vide (300 m d'eau sans fond),
  * puis la Zone morte, territoire des Colosses et du Titan.
  * Tout est calculé par des formules : aucun fichier de niveau.
  */
@@ -11,9 +12,9 @@ window.W = window.W || {};
 
   const SC = 1.75;       // échelle de la carte (les biomes sont 1,75 fois plus grands qu'avant)
   W.SC = SC;
-  W.SAFE = 980;          // fin du fond marin : au-delà commence le Grand Vide
-  W.DEAD = 1280;         // après 300 m de vide : la vraie Zone morte
-  W.EDGE = 2000;         // limite absolue du monde
+  W.SAFE = 1400;         // fin du fond marin : au-delà commence le Grand Vide
+  W.DEAD = 1700;         // après 300 m de vide : la vraie Zone morte
+  W.EDGE = 2400;         // limite absolue du monde
   // positions d'origine (avant agrandissement), utilisées par les formules du relief
   const B0 = {
     lagon: { name: 'Le Lagon', x: 0, z: 0, r: 170 },
@@ -21,6 +22,10 @@ window.W = window.W || {};
     canyons: { name: 'Les Canyons Rouges', x: -330, z: 10, r: 190 },
     cristal: { name: 'Les Champs de Cristal', x: -40, z: 350, r: 170 },
     fosse: { name: 'La Grande Fosse', x: 320, z: 290, r: 150 },
+    kelp: { name: 'La Forêt de Kelp', x: -200, z: -571, r: 150 },
+    champi: { name: 'Le Récif aux Champignons', x: -520, z: 330, r: 150 },
+    lave: { name: 'Les Champs de Lave', x: 600, z: -40, r: 160 },
+    epave: { name: 'L’Épave de l’Argonaute', x: -150, z: -190, r: 40 },
   };
   W.BIOMES = Object.fromEntries(Object.entries(B0).map(([k, b]) => [k, { ...b, x: b.x * SC, z: b.z * SC, r: b.r * SC }]));
   const B = W.BIOMES;
@@ -39,7 +44,7 @@ window.W = window.W || {};
     x /= SC; z /= SC;
     const d = Math.hypot(x, z);
     // pente générale : peu profond au centre, plus profond vers l'extérieur
-    let h = -18 - Math.pow(Math.min(d, 600) / 520, 1.6) * 170;
+    let h = -18 - Math.pow(Math.min(d, 800) / 520, 1.6) * 170;
     h += wav;
     // lagon : fond de sable presque plat
     const kl = 1 - smooth(110, 170, dist(x, z, B0.lagon));
@@ -56,6 +61,22 @@ window.W = window.W || {};
     // champs de cristal : grand plateau vers -280 m
     const kx = 1 - smooth(110, 175, dist(x, z, B0.cristal));
     h = lerp(h, -280 + 8 * Math.sin(rx * 0.05 + rz * 0.04), kx);
+    // forêt de kelp : fond de sable clair, peu profond (-72 m), où le kelp monte jusqu'à la surface
+    const kk = 1 - smooth(100, 165, dist(x, z, B0.kelp));
+    h = lerp(h, -72 + 5 * Math.sin(rx * 0.05 + rz * 0.03) + 3 * Math.sin(rz * 0.09), kk);
+    // récif aux champignons : collines vers -165 m
+    const km = 1 - smooth(100, 165, dist(x, z, B0.champi));
+    h = lerp(h, -165 + 9 * Math.sin(rx * 0.04) * Math.cos(rz * 0.05), km);
+    // champs de lave : cuvette à -390 m avec un volcan au centre (cratère à -310 m)
+    const kv = 1 - smooth(110, 180, dist(x, z, B0.lave));
+    if (kv > 0) {
+      const dv = Math.hypot(rx - B0.lave.x * SC, rz - B0.lave.z * SC);
+      const volc = 150 * (1 - smooth(35, 175, dv)) - 85 * (1 - smooth(22, 36, dv)); // cône + cratère à fond plat
+      h = lerp(h, -390 + volc + 6 * Math.sin(rx * 0.07) * Math.sin(rz * 0.06), kv);
+    }
+    // l'épave : un petit plateau de sable plat
+    const ke = 1 - smooth(22, 45, dist(x, z, B0.epave));
+    h = lerp(h, -62, ke);
     // grande fosse : fond à -1 200 m, parois abruptes
     const df = dist(x, z, B0.fosse);
     const kp = 1 - smooth(70, 145, df);
@@ -82,6 +103,7 @@ window.W = window.W || {};
   W.BIOME_NAMES = { ...Object.fromEntries(Object.entries(B).map(([k, b]) => [k, b.name])), plaines: 'Les Plaines', vide: 'Le Grand Vide', dead: 'La Zone Morte' };
 
   const SOIL = {
+    kelp: [0.58, 0.54, 0.38], champi: [0.38, 0.24, 0.42], lave: [0.2, 0.16, 0.16], epave: [0.5, 0.5, 0.4],
     lagon: [0.72, 0.66, 0.5], plaines: [0.38, 0.44, 0.34], foret: [0.22, 0.34, 0.3], canyons: [0.5, 0.24, 0.18],
     cristal: [0.32, 0.33, 0.48], fosse: [0.16, 0.13, 0.18], vide: [0.07, 0.08, 0.1], dead: [0.06, 0.06, 0.08],
   };
@@ -134,6 +156,7 @@ window.W = window.W || {};
   W.build = (R) => {
     seed = 4321;
     W.glows = [];
+    W.vents = [];
     const terrainCells = new Map(), decoCells = new Map();
     const cellOf = (map, x, z) => { const k = cellKey(x, z); if (!map.has(k)) map.set(k, []); return map.get(k); };
 
@@ -163,7 +186,7 @@ window.W = window.W || {};
     const addRock = (p, s, col) => GX.append(cellOf(decoCells, p[0], p[2]), rock[Math.floor(rnd() * 4)], col, 0, { tf: (q) => [p[0] + q[0] * s, p[1] + q[1] * s * 0.65, p[2] + q[2] * s], center: p });
     const addGlow = (p, col, r = 16) => W.glows.push({ x: p[0], y: p[1], z: p[2], col, r });
 
-    const N = 16000;
+    const N = 34000;
     let deco;
     for (let i = 0; i < N; i++) {
       const x = (rnd() * 2 - 1) * (W.SAFE + 40), z = (rnd() * 2 - 1) * (W.SAFE + 40);
@@ -240,8 +263,119 @@ window.W = window.W || {};
           if (rnd() < 0.45) addGlow([g[0], g[1] + 3, g[2]], col.map((v) => v * 0.9), 18);
           break;
         }
+        case 'kelp': {
+          // longues lanières de kelp qui montent vers la lumière, avec des flotteurs dorés
+          if (rnd() < 0.55) {
+            const hgt = Math.min(-g[1] - 3, 22 + rnd() * 45);
+            const lean = [(rnd() - 0.5) * 0.12, 1, (rnd() - 0.5) * 0.12];
+            const l = Math.hypot(...lean), d = lean.map((v) => v / l);
+            const col = rnd() < 0.5 ? [0.36, 0.42, 0.14] : [0.45, 0.38, 0.12];
+            GX.append(deco, GX.Shape.cyl(4, 0.18, 0.3), col, 0.03, { tf: basis(d)(g, [1, hgt, 1]), center: g });
+            for (let k = 1; k < 7; k++) {
+              const t = (k / 7) * hgt, side = k % 2 ? 1 : -1;
+              const p = [g[0] + d[0] * t, g[1] + d[1] * t, g[2] + d[2] * t];
+              const a = rnd() * Math.PI * 2;
+              const dir = [Math.cos(a) * 0.8, 0.6, Math.sin(a) * 0.8];
+              const dl = Math.hypot(...dir), dd = dir.map((v) => v / dl);
+              GX.append(deco, GX.Shape.box(), col.map((v) => v * 1.15), 0.05, { tf: basis(dd)([p[0] + dd[0] * 1.6 * side, p[1] + dd[1] * 1.6, p[2] + dd[2] * 1.6 * side], [1.3, 3.4, 0.08]), center: p });
+              if (k % 2 === 0) GX.append(deco, bulb, [1, 0.8, 0.3], 0.5, { tf: (q) => [p[0] + q[0] * 0.45, p[1] + q[1] * 0.6, p[2] + q[2] * 0.45], center: p });
+            }
+          } else {
+            for (let k = 0; k < 5; k++) {
+              const o = [g[0] + (rnd() - 0.5) * 3, g[1], g[2] + (rnd() - 0.5) * 3];
+              GX.append(deco, cone, [0.4, 0.5, 0.2], 0.05, { tf: basis([0, 1, 0])(o, [0.3, 1.5 + rnd() * 2, 0.3]), center: o });
+            }
+          }
+          break;
+        }
+        case 'champi': {
+          // champignons géants : pied clair, chapeau sombre, lamelles lumineuses dessous
+          const big = rnd() < 0.35;
+          const hgt = big ? 10 + rnd() * 18 : 1.5 + rnd() * 4, cap = big ? hgt * (0.45 + rnd() * 0.25) : hgt * 0.7;
+          const col = [[0.95, 0.4, 1], [0.4, 0.8, 1], [1, 0.45, 0.6], [0.6, 1, 0.75]][Math.floor(rnd() * 4)];
+          const lean = [(rnd() - 0.5) * 0.4, 1, (rnd() - 0.5) * 0.4];
+          const l = Math.hypot(...lean), d = lean.map((v) => v / l);
+          GX.append(deco, GX.Shape.cyl(6, 0.3, 0.42), [0.75, 0.68, 0.72], 0.08, { tf: basis(d)(g, [hgt * 0.13 + 0.3, hgt, hgt * 0.13 + 0.3]), center: g });
+          const top = [g[0] + d[0] * hgt, g[1] + d[1] * hgt, g[2] + d[2] * hgt];
+          GX.append(deco, GX.Shape.ico(0.15, 3), [0.32, 0.16, 0.36], 0.1, { tf: (q) => [top[0] + q[0] * cap, top[1] + Math.max(q[1], -0.2) * cap * 0.45, top[2] + q[2] * cap], center: top });
+          GX.append(deco, GX.Shape.ico(0.1, 4), col, 1.3, { tf: (q) => [top[0] + q[0] * cap * 0.93, top[1] - cap * 0.04 + q[1] * cap * 0.14, top[2] + q[2] * cap * 0.93], center: top });
+          if (big && rnd() < 0.7) addGlow([top[0], top[1] - 2, top[2]], col.map((v) => v * 0.9), 10 + cap * 1.5);
+          break;
+        }
+        case 'lave': {
+          const dv = Math.hypot(x - B.lave.x, z - B.lave.z);
+          if (rnd() < 0.18) {
+            // mares de lave qui rougeoient au sol, entourées d'une croûte noire
+            const rr = 1.5 + rnd() * 3.5;
+            GX.append(deco, GX.Shape.ico(0.25, 7), [0.12, 0.09, 0.09], 0, { tf: (q) => [g[0] + q[0] * rr * 1.25, g[1] + q[1] * 0.7, g[2] + q[2] * rr * 1.25], center: g });
+            GX.append(deco, GX.Shape.ico(0.2, 8), [1, 0.42, 0.07], 1.7, { tf: (q) => [g[0] + q[0] * rr, g[1] + 0.35 + q[1] * 0.5, g[2] + q[2] * rr], center: g });
+            if (rnd() < 0.5) addGlow([g[0], g[1] + 3, g[2]], [1, 0.35, 0.08], 14 + rr * 3);
+          } else if (rnd() < 0.5) {
+            // orgues de basalte
+            const n = 3 + Math.floor(rnd() * 5);
+            for (let k = 0; k < n; k++) {
+              const o = [g[0] + (rnd() - 0.5) * 4, g[1] - 0.5, g[2] + (rnd() - 0.5) * 4];
+              GX.append(deco, GX.Shape.cyl(6, 0.5, 0.5), [0.16, 0.15, 0.17], 0, { tf: basis([0, 1, 0])(o, [1.8, 3 + rnd() * 9, 1.8]), center: [o[0], o[1] + 2, o[2]] });
+            }
+          } else if (dv > 60 && rnd() < 0.25) {
+            // cheminée volcanique qui crache des braises (les particules sont ajoutées par le rendu)
+            const hgt = 5 + rnd() * 6;
+            GX.append(deco, GX.Shape.cyl(6, 0.7, 2), [0.18, 0.12, 0.1], 0, { tf: basis([0, 1, 0])(g, [1, hgt, 1]), center: g });
+            const top = [g[0], g[1] + hgt, g[2]];
+            GX.append(deco, bulb, [1, 0.5, 0.1], 2.4, { tf: (q) => [top[0] + q[0] * 0.9, top[1] + q[1] * 0.3, top[2] + q[2] * 0.9], center: top });
+            W.vents.push({ x: top[0], y: top[1], z: top[2] });
+            addGlow([top[0], top[1] + 3, top[2]], [1, 0.45, 0.1], 26);
+          } else addRock(g, 2 + rnd() * 6, [0.13, 0.11, 0.12]);
+          break;
+        }
         default:
       }
+    }
+    // le cratère du volcan : un lac de lave
+    {
+      const c = [B.lave.x, W.height(B.lave.x, B.lave.z) + 1, B.lave.z];
+      deco = cellOf(decoCells, c[0], c[2]);
+      GX.append(deco, GX.Shape.cyl(14, 1, 1), [1, 0.4, 0.06], 2.2, { tf: (q) => [c[0] + q[0] * 30, c[1] - 1 + q[1] * 1.5, c[2] + q[2] * 30], center: [c[0], c[1] - 5, c[2]] });
+      addGlow([c[0], c[1] + 10, c[2]], [1, 0.4, 0.1], 90);
+      W.volcano = { x: c[0], y: c[1], z: c[2] };
+    }
+    // l'Épave de l'Argonaute : un vieux navire couché sur le sable, ouvert sur le côté
+    {
+      const E0 = B.epave, gy = W.height(E0.x, E0.z);
+      deco = cellOf(decoCells, E0.x, E0.z);
+      const ang = 0.5, ca = Math.cos(ang), sa = Math.sin(ang), tilt = 0.28;
+      // repère du navire : x = travers, y = haut, z = longueur
+      const P = (lx, ly, lz) => { const y2 = ly * Math.cos(tilt) - lx * Math.sin(tilt), x2 = lx * Math.cos(tilt) + ly * Math.sin(tilt); return [E0.x + x2 * ca - lz * sa, gy + 4 + y2, E0.z + x2 * sa + lz * ca]; };
+      const hullCol = [0.32, 0.27, 0.22], rust = [0.45, 0.24, 0.12];
+      const hull = [];
+      const N2 = 14, L2 = 60;
+      for (let i = 0; i < N2; i++) {
+        const z0 = -L2 / 2 + (i / N2) * L2, z1 = -L2 / 2 + ((i + 1) / N2) * L2;
+        const w0 = 7.5 * Math.sqrt(1 - Math.pow((z0 + 4) / 36, 2)), w1 = 7.5 * Math.sqrt(1 - Math.pow((z1 + 4) / 36, 2));
+        // coque en U (ouverte en haut), avec un grand trou sur bâbord au milieu
+        const ring = [[-1, 1.6], [-1, -0.4], [-0.6, -1], [0, -1.2], [0.6, -1], [1, -0.4], [1, 1.6]];
+        for (let k = 0; k < ring.length - 1; k++) {
+          if (k === 0 && i > 4 && i < 9) continue; // brèche
+          const a = ring[k], b = ring[k + 1];
+          const q = [P(a[0] * w0, a[1] * 5, z0), P(b[0] * w0, b[1] * 5, z0), P(b[0] * w1, b[1] * 5, z1), P(a[0] * w1, a[1] * 5, z1)];
+          const col = (i + k) % 3 === 0 ? rust : hullCol;
+          hull.push(q);
+          GX.append(deco, [q[0], q[1], q[2], q[0], q[2], q[3]], col, 0, { center: P(0, 2, (z0 + z1) / 2) });
+          GX.append(deco, [q[0], q[1], q[2], q[0], q[2], q[3]], col.map((v) => v * 0.6), 0, { inward: P(0, 2, (z0 + z1) / 2) });
+        }
+      }
+      // pont arrière et cabine, mât couché, hublots encore allumés
+      GX.append(deco, GX.Shape.box(), hullCol, 0, { tf: (q) => P(q[0] * 13, 6.5 + q[1] * 0.6, 20 + q[2] * 12), center: P(0, 4, 20) });
+      GX.append(deco, GX.Shape.box(), [0.38, 0.33, 0.27], 0, { tf: (q) => P(q[0] * 8, 10 + q[1] * 6, 21 + q[2] * 8), center: P(0, 10, 21) });
+      for (let k = -1; k <= 1; k++) GX.append(deco, bulb, [1, 0.85, 0.5], 1.6, { tf: (q) => { const p = P(4.1, 10.5, 21 + k * 2.6); return [p[0] + q[0] * 0.5, p[1] + q[1] * 0.5, p[2] + q[2] * 0.5]; }, center: P(4.1, 10.5, 21) });
+      GX.append(deco, GX.Shape.cyl(6, 0.35, 0.45), [0.3, 0.24, 0.18], 0, { tf: (q) => { const p = [q[0] * 1.3, q[1] * 34, q[2] * 1.3]; return [E0.x + 10 + p[1] * 0.9 + p[0], gy + 1 + p[2] + p[1] * 0.08, E0.z - 18 + p[1] * 0.4 + p[0]]; }, center: [E0.x + 25, gy - 3, E0.z - 10] });
+      addGlow(P(4, 10, 21), [1, 0.8, 0.45], 22);
+      // caisses à fouiller (seulement en sortant du sous-marin)
+      W.crates = [[-0.3, -0.5, -12], [0.3, -0.5, -4], [-0.2, -0.5, 4], [0.4, -0.5, 10], [0, 4.5, 21], [-0.5, -0.5, -18]].map(([lx, ly, lz], i) => {
+        const p = P(lx * 6, ly * 5, lz);
+        return { x: p[0], y: p[1] + 0.8, z: p[2], i, ry: ang + i };
+      });
+      W.wreck = { x: E0.x, y: gy + 4, z: E0.z };
     }
     // plantes en plus sur les parois de la fosse (zone la plus profonde)
     for (let i = 0; i < 1600; i++) {
@@ -300,11 +434,16 @@ window.W = window.W || {};
     cristal: { name: 'Cristal bleu', color: [0.35, 0.9, 1], ok: (b, y) => (b === 'foret' || b === 'plaines') && y < -70 && y > -230 },
     nodule: { name: 'Nodule violet', color: [0.72, 0.42, 1], ok: (b, y) => (b === 'canyons' || b === 'cristal') && y < -180 },
     perle: { name: 'Perle des abysses', color: [1, 0.95, 0.7], ok: (b, y) => b === 'fosse' && y < -450 },
+    fibre: { name: 'Fibre de kelp', color: [0.6, 0.9, 0.3], ok: (b) => b === 'kelp' },
+    spore: { name: 'Spores lumineuses', color: [0.95, 0.5, 1], ok: (b) => b === 'champi' },
+    magma: { name: 'Pierre de magma', color: [1, 0.5, 0.12], ok: (b) => b === 'lave' },
+    fragment: { name: 'Fragments de l’épave', color: [0.9, 0.85, 0.7], crate: true },
   };
   W.makeResources = () => {
     seed = 999;
     const out = [];
     for (const [type, r] of Object.entries(W.RES)) {
+      if (r.crate) continue; // on ne les trouve que dans les caisses de l'épave
       let n = 0;
       for (let tries = 0; tries < 80000 && n < 80; tries++) {
         let x, z;

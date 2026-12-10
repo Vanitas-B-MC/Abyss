@@ -1,6 +1,8 @@
 /*
  * Gameplay : sous-marin, oxygène, coque et pression, récolte, station, améliorations,
- * prédateurs (léviathans, baudroies, poissons-lanternes), pieuvre géante, petits poissons, sauvegarde.
+ * plongeur (on peut sortir du sous-marin), prédateurs (léviathans, baudroies, poissons-lanternes,
+ * requins des kelps, serpents de lave), géants paisibles (baleines-récifs, mantas, tortues),
+ * pieuvre géante, petits poissons, sauvegarde.
  */
 window.W = window.W || {};
 (function (W) {
@@ -11,14 +13,21 @@ window.W = window.W || {};
   W.UPGRADES = [
     { id: 'coque', name: 'Coque renforcée', icon: '🛡', unit: 'm', values: [150, 350, 600, 900, 1300], desc: 'Profondeur maximale sans dégâts' },
     { id: 'o2', name: 'Réservoirs d’oxygène', icon: '🫧', unit: 's', values: [150, 230, 320, 430, 560], desc: 'Durée de plongée' },
-    { id: 'lights', name: 'Projecteurs', icon: '🔦', unit: 'm', values: [38, 50, 64, 80, 98], desc: 'Portée de la lumière' },
+    { id: 'lights', name: 'Projecteurs', icon: '🔦', unit: 'm', values: [55, 70, 85, 100, 120], desc: 'Portée de la lumière' },
     { id: 'engine', name: 'Moteurs', icon: '⚙', unit: 'm/s', values: [11, 14, 17, 21, 26], desc: 'Vitesse maximale' },
     { id: 'sonar', name: 'Sonar', icon: '📡', unit: 'm', values: [0, 110, 160, 220, 300], desc: 'Révèle ressources et prédateurs [R]' },
+    { id: 'scaph', name: 'Scaphandre', icon: '🤿', unit: 'm', values: [80, 150, 250, 380, 520], desc: 'Plongée hors du sous-marin : profondeur, oxygène et vitesse du plongeur',
+      costs: [{ fibre: 4, corail: 3 }, { fibre: 5, fragment: 2 }, { spore: 5, fragment: 3 }, { magma: 5, fragment: 4 }] },
   ];
+  W.costOf = (id, lv) => (W.UPGRADES.find((u) => u.id === id).costs || W.COSTS)[lv];
+  // le plongeur
+  W.DIVER = { o2: (lv) => 60 + lv * 25, speed: (lv) => 5 + lv * 0.8, lamp: 32 };
   W.COSTS = [{ corail: 5 }, { corail: 6, cristal: 4 }, { cristal: 6, nodule: 4 }, { nodule: 6, perle: 4 }];
   W.stat = (g, id) => W.UPGRADES.find((u) => u.id === id).values[g.save.up[id]];
 
-  const freshSave = () => ({ up: { coque: 0, o2: 0, lights: 0, engine: 0, sonar: 0 }, bank: { corail: 0, cristal: 0, nodule: 0, perle: 0 }, deepest: 0, deaths: 0, won: false, titanSeen: false, time: 0 });
+  const RES_KEYS = ['corail', 'cristal', 'nodule', 'perle', 'fibre', 'spore', 'magma', 'fragment'];
+  const emptyBag = () => Object.fromEntries(RES_KEYS.map((k) => [k, 0]));
+  const freshSave = () => ({ up: { coque: 0, o2: 0, lights: 0, engine: 0, sonar: 0, scaph: 0 }, bank: emptyBag(), deepest: 0, deaths: 0, won: false, titanSeen: false, time: 0 });
 
   W.loadSave = () => {
     try {
@@ -33,12 +42,12 @@ window.W = window.W || {};
   W.canBuy = (g, id) => {
     const lv = g.save.up[id];
     if (lv >= 4) return false;
-    return Object.entries(W.COSTS[lv]).every(([k, n]) => g.save.bank[k] >= n);
+    return Object.entries(W.costOf(id, lv)).every(([k, n]) => (g.save.bank[k] || 0) >= n);
   };
   W.buy = (g, id) => {
     if (!W.canBuy(g, id)) return false;
     const lv = g.save.up[id];
-    for (const [k, n] of Object.entries(W.COSTS[lv])) g.save.bank[k] -= n;
+    for (const [k, n] of Object.entries(W.costOf(id, lv))) g.save.bank[k] -= n;
     g.save.up[id]++;
     if (id === 'o2') g.sub.o2 = W.stat(g, 'o2');
     W.store(g);
@@ -54,7 +63,9 @@ window.W = window.W || {};
     const g = {
       t: 0, save, events: [], message: null, zone: null,
       sub: { ...s, vel: [0, 0, 0], yaw: 0, pitch: 0, o2: 0, hull: 100, lights: true, sonarT: 0, prop: 0, hurt: 0 },
-      cargo: { corail: 0, cristal: 0, nodule: 0, perle: 0 },
+      diver: null, mode: 'sub',
+      crates: (W.crates || []).map((c) => ({ ...c, open: false })),
+      cargo: emptyBag(),
       resources: W.makeResources(),
       ping: null,
       atStation: true,
@@ -70,6 +81,11 @@ window.W = window.W || {};
     g.ink = [];
     g.schools = Array.from({ length: 10 }, (_, i) => ({ x: Math.cos(i * 2.1) * (40 + i * 9), z: Math.sin(i * 2.1) * (40 + i * 9), y: -7 - (i % 4) * 3, a: i * 1.3, r: 9 + (i % 3) * 5, speed: 0.3 + (i % 2) * 0.15, n: 10, col: [[1, 0.7, 0.3], [0.4, 0.8, 1], [1, 0.5, 0.6]][i % 3] }));
     g.giants = [0, 2.1, 4.2].map((a, i) => makeGiant(a, i));
+    g.whales = [0, 1, 2].map((i) => makeWhale(i));
+    g.sharks = [0, 1, 2, 3].map((i) => makeShark(i));
+    g.serpents = Array.from({ length: 6 }, (_, i) => makeSerpent(i));
+    g.gliders = [['manta', 'kelp'], ['manta', 'plaines'], ['manta', 'lagon'], ['tortue', 'champi'], ['tortue', 'champi'], ['tortue', 'plaines']].map(([type, home], i) => makeGlider(type, home, i));
+    g.embers = [];
     g.titan = makeTitan();
     return g;
   };
@@ -124,6 +140,36 @@ window.W = window.W || {};
 
   W.say = (g, text, t = 3.5) => { g.message = { text, t }; };
 
+  // l'entité que l'on contrôle : le sous-marin ou le plongeur
+  W.me = (g) => (g.mode === 'diver' ? g.diver : g.sub);
+  W.diving = (g) => g.mode === 'diver';
+
+  // sortir du sous-marin / remonter à bord
+  W.toggleDive = (g) => {
+    if (g.dead) return;
+    const s = g.sub;
+    if (g.mode === 'sub') {
+      if (-s.y < 1.5) { W.say(g, 'Plonge un peu avant de sortir du sous-marin.'); return; }
+      if (Math.hypot(...s.vel) > 3) { W.say(g, 'Arrête-toi avant d’ouvrir le sas.'); return; }
+      const r = [Math.cos(s.yaw), 0, Math.sin(s.yaw)];
+      const lv = g.save.up.scaph;
+      g.diver = { x: s.x + r[0] * 3.2, y: s.y - 0.5, z: s.z + r[2] * 3.2, vel: [0, 0, 0], yaw: s.yaw, pitch: 0, o2: W.DIVER.o2(lv), hull: 100, lights: true, sonarT: 0, prop: 0, hurt: 0 };
+      s.vel = [0, 0, 0];
+      g.mode = 'diver';
+      W.say(g, 'Tu sors du sous-marin. Reviens près de lui et appuie sur [E] pour remonter à bord.', 4);
+      g.events.push({ type: 'hatch' });
+    } else {
+      const d = g.diver;
+      if (Math.hypot(d.x - s.x, d.y - s.y, d.z - s.z) > 7) { W.say(g, 'Trop loin du sous-marin pour remonter à bord.'); return; }
+      for (const k of Object.keys(g.cargo)) g.cargo[k] = g.cargo[k] || 0;
+      g.mode = 'sub';
+      g.diver = null;
+      W.say(g, 'De retour à bord.', 2);
+      g.events.push({ type: 'hatch' });
+    }
+  };
+  W.nearSub = (g) => g.mode === 'diver' && Math.hypot(g.diver.x - g.sub.x, g.diver.y - g.sub.y, g.diver.z - g.sub.z) < 7;
+
   W.forward = (s) => [Math.sin(s.yaw) * Math.cos(s.pitch), Math.sin(s.pitch), -Math.cos(s.yaw) * Math.cos(s.pitch)];
 
   // ---------- mise à jour ----------
@@ -134,11 +180,14 @@ window.W = window.W || {};
     if (g.message) { g.message.t -= dt; if (g.message.t <= 0) g.message = null; }
     if (g.dead) return;
 
+    const diving = g.mode === 'diver';
+    const me = diving ? g.diver : s;
+    const lvS = g.save.up.scaph;
     // orientation
-    s.yaw += input.dyaw;
-    s.pitch = Math.max(-1.3, Math.min(1.3, s.pitch + input.dpitch));
-    const f = W.forward(s), r = [Math.cos(s.yaw), 0, Math.sin(s.yaw)];
-    const max = W.stat(g, 'engine');
+    me.yaw += input.dyaw;
+    me.pitch = Math.max(-1.3, Math.min(1.3, me.pitch + input.dpitch));
+    const f = W.forward(me), r = [Math.cos(me.yaw), 0, Math.sin(me.yaw)];
+    const max = diving ? W.DIVER.speed(lvS) : W.stat(g, 'engine');
     const thrust = [0, 0, 0];
     const add = (v, k) => { thrust[0] += v[0] * k; thrust[1] += v[1] * k; thrust[2] += v[2] * k; };
     if (input.forward) add(f, 1);
@@ -148,42 +197,48 @@ window.W = window.W || {};
     if (input.up) add([0, 1, 0], 0.8);
     if (input.down) add([0, 1, 0], -0.8);
     const acc = max * 1.8;
-    for (let i = 0; i < 3; i++) s.vel[i] = (s.vel[i] + thrust[i] * acc * dt) * Math.exp(-1.6 * dt);
-    s.x += s.vel[0] * dt; s.y += s.vel[1] * dt; s.z += s.vel[2] * dt;
-    const impact = W.collide(s, 2.4, s.vel);
-    if (impact > 7) { damage(g, (impact - 7) * 2.5, 'choc'); g.events.push({ type: 'bump' }); }
-    const speed = Math.hypot(...s.vel);
-    s.prop += dt * (2 + speed * 2);
-    s.hurt = Math.max(0, s.hurt - dt);
+    for (let i = 0; i < 3; i++) me.vel[i] = (me.vel[i] + thrust[i] * acc * dt) * Math.exp(-1.6 * dt);
+    me.x += me.vel[0] * dt; me.y += me.vel[1] * dt; me.z += me.vel[2] * dt;
+    const impact = W.collide(me, diving ? 0.9 : 2.4, me.vel);
+    if (!diving && impact > 7) { damage(g, (impact - 7) * 2.5, 'choc'); g.events.push({ type: 'bump' }); }
+    const speed = Math.hypot(...me.vel);
+    me.prop += dt * (2 + speed * 2);
+    me.hurt = Math.max(0, me.hurt - dt);
+    if (diving) {
+      // le sous-marin garé ne bouge plus ; ses réserves ne baissent pas
+      s.vel = [0, 0, 0];
+      s.prop += dt * 0.5;
+    }
 
-    const depth = -s.y;
+    const depth = -me.y;
     g.save.deepest = Math.max(g.save.deepest, depth);
 
     // biome
-    const bi = W.biomeAt(s.x, s.z, s.y);
+    const bi = W.biomeAt(me.x, me.z, me.y);
     if (!g.zone || bi !== g.zone.id) { g.zone = { id: bi, name: W.BIOME_NAMES[bi] }; g.zoneShow = 4; }
     g.zoneShow = Math.max(0, (g.zoneShow || 0) - dt);
 
     // station en surface : oxygène, réparations, dépôt de la cargaison
-    g.atStation = depth < 8 && Math.hypot(s.x, s.z) < 30;
-    if (depth < 2.5 && !g.atStation) s.o2 = Math.min(W.stat(g, 'o2'), s.o2 + dt * 25); // on peut respirer en surface partout
+    g.atStation = !diving && depth < 8 && Math.hypot(s.x, s.z) < 30;
+    const o2max = diving ? W.DIVER.o2(lvS) : W.stat(g, 'o2');
+    if (depth < (diving ? 0.9 : 2.5) && !g.atStation) me.o2 = Math.min(o2max, me.o2 + dt * 25); // on peut respirer en surface partout
     if (g.atStation) {
       s.o2 = Math.min(W.stat(g, 'o2'), s.o2 + dt * 40);
       s.hull = Math.min(100, s.hull + dt * 30);
       const total = Object.values(g.cargo).reduce((a, b) => a + b, 0);
       if (total > 0) {
-        for (const k of Object.keys(g.cargo)) { g.save.bank[k] += g.cargo[k]; g.cargo[k] = 0; }
+        for (const k of Object.keys(g.cargo)) { g.save.bank[k] = (g.save.bank[k] || 0) + g.cargo[k]; g.cargo[k] = 0; }
         W.say(g, `Cargaison déposée à la station (${total}). Ouvre l’atelier avec [E].`);
         g.events.push({ type: 'deposit' });
         W.store(g);
       }
-    } else if (depth >= 2.5) {
-      s.o2 = Math.max(0, s.o2 - dt);
-      if (s.o2 <= 0) damage(g, dt * 9, 'o2');
+    } else if (depth >= (diving ? 0.9 : 2.5)) {
+      me.o2 = Math.max(0, me.o2 - dt);
+      if (me.o2 <= 0) damage(g, dt * 9, 'o2');
     }
 
     // pression
-    const maxDepth = W.stat(g, 'coque');
+    const maxDepth = diving ? W.stat(g, 'scaph') : W.stat(g, 'coque');
     g.pressure = depth > maxDepth ? (depth - maxDepth) : 0;
     if (g.pressure > 0) {
       damage(g, dt * (4 + g.pressure * 0.12), 'pression');
@@ -191,17 +246,35 @@ window.W = window.W || {};
       if (g.creakT <= 0) { g.creakT = 1.4 + Math.random(); g.events.push({ type: 'creak' }); }
     }
 
-    // récolte (on aspire les ressources en passant à côté)
+    // récolte (le sous-marin aspire les ressources en passant ; le plongeur les ramasse à la main)
+    const reach = diving ? 2.8 : 4.2;
     for (const res of g.resources) {
       res.t += dt;
       if (res.taken > 0) { res.taken -= dt; continue; }
-      const d = Math.hypot(res.x - s.x, res.y - s.y, res.z - s.z);
-      if (d < 4.2) {
-        const n = 2 + Math.floor(Math.random() * 2);
-        g.cargo[res.type] += n;
+      const d = Math.hypot(res.x - me.x, res.y - me.y, res.z - me.z);
+      if (d < reach) {
+        const n = 2 + Math.floor(Math.random() * 2) + (diving ? 1 : 0);
+        g.cargo[res.type] = (g.cargo[res.type] || 0) + n;
         res.taken = 150; // repousse au bout de 2 min 30
         W.say(g, `+${n} ${W.RES[res.type].name}`, 2);
         g.events.push({ type: 'collect' });
+      }
+    }
+    // caisses de l'épave : seul le plongeur peut les ouvrir
+    for (const c of g.crates) {
+      if (c.open) continue;
+      const d = Math.hypot(c.x - me.x, c.y - me.y, c.z - me.z);
+      if (diving && d < 2.8) {
+        c.open = true;
+        const n = 3 + (c.i % 2);
+        g.cargo.fragment += n;
+        const extra = ['corail', 'cristal', 'nodule'][c.i % 3];
+        g.cargo[extra] += 2;
+        W.say(g, `Caisse ouverte : +${n} ${W.RES.fragment.name}, +2 ${W.RES[extra].name}`, 3);
+        g.events.push({ type: 'crate' });
+      } else if (!diving && d < 9 && !g.crateHint) {
+        g.crateHint = true;
+        W.say(g, 'Une caisse coincée dans l’épave… Sors du sous-marin [E] pour la fouiller.', 4.5);
       }
     }
 
@@ -209,7 +282,8 @@ window.W = window.W || {};
     s.sonarT = Math.max(0, s.sonarT - dt);
     if (input.sonar && s.sonarT <= 0) {
       const range = W.stat(g, 'sonar');
-      if (range > 0) { g.ping = { t: 0, range, x: s.x, y: s.y, z: s.z }; s.sonarT = 6; g.events.push({ type: 'sonar' }); }
+      if (diving) W.say(g, 'Le sonar est dans le sous-marin.', 2);
+      else if (range > 0) { g.ping = { t: 0, range, x: s.x, y: s.y, z: s.z }; s.sonarT = 6; g.events.push({ type: 'sonar' }); }
       else W.say(g, 'Pas de sonar : améliore-le à la station.');
     }
     if (g.ping) { g.ping.t += dt; if (g.ping.t > 5) g.ping = null; }
@@ -222,11 +296,15 @@ window.W = window.W || {};
     updateFish(g, dt);
     updateGiants(g, dt);
     updateTitan(g, dt);
+    updateWhales(g, dt);
+    updateSharks(g, dt);
+    updateSerpents(g, dt);
+    updateGliders(g, dt);
     for (const j of g.jellies) { j.t += dt; j.y += Math.sin(j.t * 0.6) * dt * 0.6; }
 
     // victoire
     const h = W.heart;
-    if (!g.won && Math.hypot(h.x - s.x, h.y - s.y, h.z - s.z) < 26) {
+    if (!g.won && Math.hypot(h.x - me.x, h.y - me.y, h.z - me.z) < 26) {
       g.won = true;
       g.save.won = true;
       W.store(g);
@@ -235,13 +313,14 @@ window.W = window.W || {};
   };
 
   function damage(g, amount, cause) {
-    const s = g.sub;
+    const s = W.me(g);
     if (g.dead) return;
     s.hull -= amount;
     if (amount > 4) s.hurt = 0.5;
     if (s.hull <= 0) {
       s.hull = 0;
       g.dead = cause;
+      g.deadDiver = g.mode === 'diver';
       g.save.deaths++;
       W.store(g);
       g.events.push({ type: 'dead', cause });
@@ -251,6 +330,7 @@ window.W = window.W || {};
   W.respawn = (g) => {
     const p = spawnPoint();
     Object.assign(g.sub, p, { vel: [0, 0, 0], hull: 100, o2: W.stat(g, 'o2'), pitch: 0 });
+    g.mode = 'sub'; g.diver = null;
     for (const k of Object.keys(g.cargo)) g.cargo[k] = 0;
     g.dead = null;
     for (const L of g.leviathans) L.state = 'patrol';
@@ -260,7 +340,7 @@ window.W = window.W || {};
   const LEV_TOP = -110, LEV_BOT = -420;
   const SC = W.SC;
   function updateLeviathan(g, L, dt) {
-    const s = g.sub, O = g.octopus;
+    const s = W.me(g), O = g.octopus;
     L.t += dt;
     L.cool = Math.max(0, L.cool - dt);
     const d = Math.hypot(s.x - L.x, s.y - L.y, s.z - L.z);
@@ -327,7 +407,7 @@ window.W = window.W || {};
 
   // ---------- les Colosses de la Zone morte ----------
   function updateGiants(g, dt) {
-    const s = g.sub;
+    const s = W.me(g);
     const pd = Math.hypot(s.x, s.z);
     const inDead = pd > W.DEAD;
     g.deadT = inDead ? (g.deadT || 0) + dt : 0;
@@ -403,7 +483,7 @@ window.W = window.W || {};
   // ---------- le Titan ----------
   // Il n'attaque pas le joueur : il chasse les Colosses. Mais s'approcher de sa gueule, c'est se faire avaler.
   function updateTitan(g, dt) {
-    const T = g.titan, s = g.sub;
+    const T = g.titan, s = W.me(g);
     T.t += dt;
     T.rest = Math.max(0, T.rest - dt);
     T.bite = Math.max(0, T.bite - dt);
@@ -504,13 +584,18 @@ window.W = window.W || {};
     raie: { name: 'Raies', col: [0.42, 0.38, 0.55], belly: [0.8, 0.8, 0.9], em: 0.1, len: 2, w: 1.6, n: 4, r: 8, speed: 0.5, biomes: ['plaines', 'cristal', 'lagon'], y: [-320, -10], floor: 2.5, flat: true },
     thon: { name: 'Thons argentés', col: [0.35, 0.42, 0.55], belly: [0.85, 0.88, 0.92], em: 0.1, len: 2.4, w: 0.55, n: 6, r: 9, speed: 0.9, biomes: ['plaines', 'foret'], y: [-110, -15] },
     hachette: { name: 'Poissons-hachettes', col: [0.75, 0.8, 0.92], belly: [0.4, 0.6, 1], em: 0.9, len: 0.55, w: 0.3, n: 12, r: 4, speed: 1.3, biomes: ['cristal', 'canyons', 'fosse'], y: [-480, -170] },
+    hippocampe: { name: 'Hippocampes', col: [1, 0.7, 0.2], belly: [1, 0.9, 0.5], em: 0.3, len: 0.45, w: 0.22, n: 5, r: 2.5, speed: 0.5, biomes: ['kelp'], y: [-70, -8], floor: 4 },
+    perroquet: { name: 'Poissons-perroquets', col: [0.25, 0.85, 0.6], belly: [1, 0.45, 0.6], em: 0.3, len: 0.9, w: 0.4, n: 8, r: 4, speed: 1, biomes: ['kelp', 'lagon', 'epave'], y: [-70, -8], floor: 3 },
+    sporelet: { name: 'Sporelets', col: [1, 0.45, 0.95], belly: [0.7, 0.9, 1], em: 1.3, len: 0.5, w: 0.2, n: 14, r: 4, speed: 1.4, biomes: ['champi'], y: [-200, -90], floor: 4 },
+    braise: { name: 'Poissons-braises', col: [1, 0.45, 0.1], belly: [1, 0.85, 0.3], em: 1.6, len: 0.6, w: 0.25, n: 10, r: 4, speed: 1.5, biomes: ['lave'], y: [-420, -200], floor: 4 },
+    lune: { name: 'Poissons-lunes', col: [0.6, 0.62, 0.66], belly: [0.85, 0.86, 0.9], em: 0.08, len: 1.6, w: 2.2, n: 2, r: 6, speed: 0.3, biomes: ['plaines', 'epave'], y: [-90, -15] },
     anguille: { name: 'Anguilles rouges', col: [0.75, 0.15, 0.12], belly: [1, 0.5, 0.3], em: 0.5, len: 2.2, w: 0.14, n: 5, r: 5, speed: 0.8, biomes: ['canyons'], y: [-380, -150], floor: 5 },
   };
   function makeFish() {
     let sd = 77;
     const rnd = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
     const out = [];
-    for (let tries = 0; out.length < 110 && tries < 5000; tries++) {
+    for (let tries = 0; out.length < 210 && tries < 10000; tries++) {
       const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * (W.SAFE - 40);
       const x = Math.cos(a) * rr, z = Math.sin(a) * rr, floor = W.height(x, z);
       const bi = W.biomeAt(x, z, floor + 20);
@@ -526,7 +611,7 @@ window.W = window.W || {};
     return out;
   }
   function updateFish(g, dt) {
-    const s = g.sub;
+    const s = W.me(g);
     for (const S of g.fish) {
       if (Math.abs(S.x - s.x) > 400 || Math.abs(S.z - s.z) > 400) continue;
       const f = W.FISH[S.sp];
@@ -576,7 +661,7 @@ window.W = window.W || {};
     return [Ln.x + f[0] * 11 + Math.cos(Ln.heading) * sway, Ln.y - 2.5 + Math.sin(Ln.t * 1.3) * 0.5, Ln.z + f[2] * 11 + Math.sin(Ln.heading) * sway];
   };
   function updateLanterns(g, dt) {
-    const s = g.sub;
+    const s = W.me(g);
     let nearest = Infinity;
     for (const Ln of g.lanterns) {
       Ln.t += dt;
@@ -611,7 +696,7 @@ window.W = window.W || {};
     return { x, y, z, heading: 0, t: 0, tx: x, ty: y, tz: z, jet: 0, inkCool: 0, next: 0, vel: [0, 0, 0] };
   }
   function updateOctopus(g, dt) {
-    const O = g.octopus, s = g.sub;
+    const O = g.octopus, s = W.me(g);
     O.t += dt; O.next -= dt; O.jet = Math.max(0, O.jet - dt); O.inkCool = Math.max(0, O.inkCool - dt);
     const d = Math.hypot(s.x - O.x, s.y - O.y, s.z - O.z);
     if (d < 15 && O.inkCool <= 0 && !g.dead) {
@@ -645,9 +730,150 @@ window.W = window.W || {};
     g.octoDist = d;
   }
 
+  // ---------- baleines-récifs : géants paisibles de 60 m qui font le tour du monde ----------
+  function makeWhale(i) {
+    const R = [700, 950, 1180][i], a = i * 2.2;
+    return { R, a, x: Math.cos(a) * R, y: -120, z: Math.sin(a) * R, heading: 0, t: i * 9, songT: 5 + i * 7, dir: i % 2 ? 1 : -1 };
+  }
+  W.WHALE_LEN = 60;
+  function updateWhales(g, dt) {
+    const s = W.me(g);
+    for (const H of g.whales) {
+      H.t += dt;
+      H.a += (H.dir * 3.6 * dt) / H.R;
+      const tx = Math.cos(H.a) * H.R, tz = Math.sin(H.a) * H.R;
+      const floor = W.height(tx, tz);
+      const ty = Math.min(-18, Math.max(floor + 28, -140));
+      H.heading = Math.atan2(tx - H.x, -(tz - H.z));
+      H.x = tx; H.z = tz; H.y += (ty - H.y) * Math.min(1, dt * 0.3);
+      // son corps repousse (sans dégâts)
+      const f = [Math.sin(H.heading), -Math.cos(H.heading)];
+      for (const k of [-18, -6, 6, 18]) {
+        const cx = H.x + f[0] * k, cz = H.z + f[1] * k, rr = 13 - Math.abs(k) * 0.25;
+        const dx = s.x - cx, dy = s.y - H.y, dz = s.z - cz, d = Math.hypot(dx, dy, dz);
+        if (d < rr) { const q = (rr - d) / (d || 1); s.x += dx * q; s.y += dy * q; s.z += dz * q; }
+      }
+      const d = Math.hypot(s.x - H.x, s.y - H.y, s.z - H.z);
+      H.songT -= dt;
+      if (H.songT <= 0) { H.songT = 22 + Math.random() * 14; if (d < 320) g.events.push({ type: 'whale', vol: Math.max(0.2, 1 - d / 320) }); }
+      if (d < 120 && !g.whaleSeen) { g.whaleSeen = true; W.say(g, 'Une baleine-récif… Tout un récif pousse sur son dos.', 4); }
+    }
+  }
+
+  // ---------- requins des kelps : rôdent entre les lanières, chassent surtout les plongeurs ----------
+  const KELP = W.BIOMES.kelp, LAVA = W.BIOMES.lave;
+  function makeShark(i) {
+    const a = i * 1.6, r = 60 + i * 35;
+    return { home: [KELP.x + Math.cos(a) * r, KELP.z + Math.sin(a) * r], a, r: 40 + i * 10, x: KELP.x + Math.cos(a) * r, y: -40, z: KELP.z + Math.sin(a) * r, heading: 0, pitch: 0, state: 'patrol', t: i * 3, cool: 0, chaseT: 0 };
+  }
+  function updateSharks(g, dt) {
+    const s = W.me(g), diving = W.diving(g);
+    let nearest = Infinity;
+    for (const K of g.sharks) {
+      K.t += dt; K.cool = Math.max(0, K.cool - dt);
+      const d = Math.hypot(s.x - K.x, s.y - K.y, s.z - K.z);
+      nearest = Math.min(nearest, d);
+      const inKelp = Math.hypot(s.x - KELP.x, s.z - KELP.z) < KELP.r + 40;
+      let tx, ty, tz, sp;
+      if (K.state === 'patrol') {
+        K.a += dt * 6 / K.r;
+        tx = K.home[0] + Math.cos(K.a) * K.r; tz = K.home[1] + Math.sin(K.a) * K.r;
+        ty = Math.max(W.height(tx, tz) + 8, -55) + Math.sin(K.t * 0.3) * 6;
+        sp = 6;
+        if (K.cool <= 0 && inKelp && d < (diving ? 42 : 24)) { K.state = 'chase'; K.chaseT = 0; g.events.push({ type: 'shark' }); }
+      } else if (K.state === 'chase') {
+        K.chaseT += dt;
+        tx = s.x; ty = s.y; tz = s.z; sp = 9.5;
+        if (d < (diving ? 3.2 : 5)) {
+          damage(g, diving ? 28 : 12, 'requin');
+          g.events.push({ type: 'bite' });
+          K.state = 'flee'; K.cool = 9; K.chaseT = 0;
+        } else if (K.chaseT > 12 || !inKelp) { K.state = 'flee'; K.cool = 5; K.chaseT = 0; }
+      } else {
+        K.chaseT += dt;
+        tx = K.x + (K.x - s.x); tz = K.z + (K.z - s.z); ty = K.y; sp = 8;
+        if (K.chaseT > 4) K.state = 'patrol';
+      }
+      steer(K, tx, ty, tz, sp, 2.2, dt);
+      W.collide(K, 2);
+    }
+    g.sharkDist = nearest;
+  }
+  // orientation et déplacement simple vers une cible
+  function steer(o, tx, ty, tz, sp, turn, dt) {
+    const dx = tx - o.x, dy = ty - o.y, dz = tz - o.z, dl = Math.hypot(dx, dy, dz) || 1;
+    const want = Math.atan2(dx, -dz);
+    let dh = want - o.heading; while (dh > Math.PI) dh -= Math.PI * 2; while (dh < -Math.PI) dh += Math.PI * 2;
+    o.heading += Math.max(-turn * dt, Math.min(turn * dt, dh));
+    o.pitch += (Math.asin(Math.max(-0.7, Math.min(0.7, dy / dl))) - o.pitch) * Math.min(1, dt * 2);
+    o.x += Math.sin(o.heading) * Math.cos(o.pitch) * sp * dt;
+    o.y += Math.sin(o.pitch) * sp * dt;
+    o.z += -Math.cos(o.heading) * Math.cos(o.pitch) * sp * dt;
+  }
+
+  // ---------- serpents de lave : lovés près des cheminées, ils jaillissent si on approche ----------
+  function makeSerpent(i) {
+    let x, z;
+    const v = (W.vents || [])[Math.floor(((i * 7) % 11) / 11 * (W.vents || []).length)];
+    if (v) { x = v.x + 8; z = v.z; } else { const a = i * 1.05; x = LAVA.x + Math.cos(a) * 120; z = LAVA.z + Math.sin(a) * 120; }
+    const y = W.height(x, z) + 3;
+    const seg = [];
+    for (let k = 0; k < 16; k++) seg.push([x + Math.cos(k * 0.6) * 2.5, y, z + Math.sin(k * 0.6) * 2.5]);
+    return { home: [x, y, z], x, y, z, heading: i, pitch: 0, state: 'rest', t: i * 2, cool: 0, chaseT: 0, seg };
+  }
+  function updateSerpents(g, dt) {
+    const s = W.me(g), diving = W.diving(g);
+    for (const Sp of g.serpents) {
+      Sp.t += dt; Sp.cool = Math.max(0, Sp.cool - dt);
+      const d = Math.hypot(s.x - Sp.x, s.y - Sp.y, s.z - Sp.z);
+      let tx, ty, tz, sp;
+      if (Sp.state === 'rest') {
+        // il ondule sur place, enroulé autour de sa cheminée
+        const a = Sp.t * 0.5;
+        tx = Sp.home[0] + Math.cos(a) * 5; tz = Sp.home[2] + Math.sin(a) * 5; ty = Sp.home[1] + 1;
+        sp = 2.5;
+        if (d < 28 && Sp.cool <= 0) { Sp.state = 'chase'; Sp.chaseT = 0; g.events.push({ type: 'hiss' }); }
+      } else if (Sp.state === 'chase') {
+        Sp.chaseT += dt;
+        tx = s.x; ty = s.y; tz = s.z; sp = 11;
+        if (d < (diving ? 3 : 4.5)) { damage(g, diving ? 30 : 18, 'serpent'); g.events.push({ type: 'bite' }); Sp.state = 'back'; Sp.cool = 8; }
+        else if (Sp.chaseT > 7 || Math.hypot(s.x - Sp.home[0], s.z - Sp.home[2]) > 80) { Sp.state = 'back'; Sp.cool = 4; }
+      } else {
+        tx = Sp.home[0]; ty = Sp.home[1]; tz = Sp.home[2]; sp = 7;
+        if (Math.hypot(Sp.x - tx, Sp.z - tz) < 4) Sp.state = 'rest';
+      }
+      steer(Sp, tx, ty, tz, sp, 3, dt);
+      W.collide(Sp, 0.8);
+      let prev = [Sp.x, Sp.y, Sp.z];
+      for (const p of Sp.seg) {
+        const vx = p[0] - prev[0], vy = p[1] - prev[1], vz = p[2] - prev[2], vl = Math.hypot(vx, vy, vz) || 1;
+        if (vl > 0.85) { p[0] = prev[0] + (vx / vl) * 0.85; p[1] = prev[1] + (vy / vl) * 0.85; p[2] = prev[2] + (vz / vl) * 0.85; }
+        prev = p;
+      }
+    }
+  }
+
+  // ---------- mantas et tortues géantes : planent tranquillement ----------
+  function makeGlider(type, home, i) {
+    const b = home === 'plaines' ? { x: Math.cos(i * 1.7) * 600, z: Math.sin(i * 1.7) * 600, r: 260 } : W.BIOMES[home];
+    return { type, b, x: b.x, y: -40, z: b.z, heading: i, pitch: 0, t: i * 4, tx: b.x, tz: b.z, next: 0 };
+  }
+  function updateGliders(g, dt) {
+    for (const G of g.gliders) {
+      G.t += dt; G.next -= dt;
+      if (G.next <= 0 || Math.hypot(G.tx - G.x, G.tz - G.z) < 6) {
+        const a = Math.random() * Math.PI * 2, r = Math.random() * G.b.r * 0.6;
+        G.tx = G.b.x + Math.cos(a) * r; G.tz = G.b.z + Math.sin(a) * r; G.next = 40;
+      }
+      const ty = Math.min(-6, W.height(G.tx, G.tz) + (G.type === 'manta' ? 14 : 7));
+      steer(G, G.tx, ty, G.tz, G.type === 'manta' ? 3.2 : 1.6, 0.35, dt);
+      W.collide(G, 3);
+    }
+  }
+
   // ---------- baudroies : immobiles dans le noir, leurre lumineux, bondissent si on s'approche ----------
   function updateAnglers(g, dt) {
-    const s = g.sub;
+    const s = W.me(g);
     let nearest = Infinity;
     for (const A of g.anglers) {
       A.t += dt;
